@@ -144,8 +144,8 @@ function Photo({
   }, [path]);
 
   const frameClass = detail
-    ? 'aspect-[16/10] max-h-[420px] w-full rounded-2xl overflow-hidden bg-sage/70'
-    : 'aspect-[16/10] w-full overflow-hidden bg-sage/70';
+    ? 'aspect-[4/3] sm:aspect-[16/10] max-h-[420px] w-full rounded-2xl overflow-hidden bg-sage/70'
+    : 'aspect-[4/3] sm:aspect-[16/10] w-full overflow-hidden bg-sage/70';
 
   if (url) {
     if (detail && onZoom) {
@@ -156,7 +156,7 @@ function Photo({
           aria-label="View full-size animal photo"
           className={`${frameClass} group relative block cursor-zoom-in text-left`}
         >
-          <img src={url} alt="Reported animal" className="h-full w-full object-cover" />
+          <img src={url} alt="Reported animal" className="h-full w-full object-cover object-[50%_25%]" />
           <span className="absolute bottom-3 right-3 rounded-full bg-ink/75 px-3 py-1 text-xs font-semibold text-white opacity-90 backdrop-blur-sm transition-opacity group-hover:opacity-100">
             Tap to zoom
           </span>
@@ -169,7 +169,7 @@ function Photo({
           src={url}
           alt="Reported animal"
           loading={detail ? 'eager' : 'lazy'}
-          className={`h-full w-full object-cover ${
+          className={`h-full w-full object-cover object-[50%_25%] ${
             detail ? '' : 'transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none'
           }`}
         />
@@ -875,10 +875,12 @@ export default function Page() {
           </div>
         ) : page === 'Community' ? (
           /* PUBLIC COMMUNITY FEED */
-          <div className="space-y-6">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="space-y-5">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
               <div>
-                <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink">Community Reports</h1>
+                <h1 className="font-display text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
+                  Community Reports
+                </h1>
                 <p className="mt-1 text-sm text-muted">
                   Browse all stray, lost, and found reports. Anyone can view; sign in to post or comment.
                 </p>
@@ -886,30 +888,36 @@ export default function Page() {
               <button
                 type="button"
                 onClick={() => startCreate()}
-                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-forest-dark"
+                className="hidden min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-forest-dark sm:inline-flex"
               >
                 <Plus size={18} aria-hidden="true" />
                 Create report
               </button>
             </div>
 
-            <div className="space-y-3 rounded-2xl border border-emerald-950/10 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+            <div className="space-y-2.5 rounded-2xl border border-emerald-950/10 bg-white p-3.5 shadow-sm sm:space-y-3 sm:p-4">
+              <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2" role="group" aria-label="Filter by category">
                 {['All', 'Stray', 'Lost', 'Found'].map(cat => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setCategory(cat)}
-                    className={`min-h-[40px] cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors ${
+                    className={`min-h-[40px] cursor-pointer rounded-full px-2 text-center text-xs font-semibold transition-colors sm:px-4 sm:text-sm ${
                       category === cat ? 'bg-forest text-white shadow-sm' : 'bg-sage/60 text-ink hover:bg-sage'
                     }`}
                   >
-                    {cat === 'All' ? 'All posts' : cat}
+                    {cat === 'All' ? (
+                      <>
+                        All<span className="hidden sm:inline"> posts</span>
+                      </>
+                    ) : (
+                      cat
+                    )}
                   </button>
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12 md:gap-3">
                 <label className="relative block md:col-span-6">
                   <span className="sr-only">Search reports</span>
                   <Search
@@ -926,31 +934,33 @@ export default function Page() {
                   />
                 </label>
 
-                <select
-                  aria-label="Filter by animal"
-                  value={animal}
-                  onChange={e => setAnimal(e.target.value)}
-                  className="min-h-[44px] rounded-xl border border-emerald-950/15 bg-cream/60 px-3 text-sm font-medium text-ink focus:bg-white md:col-span-3"
-                >
-                  {['All', 'Dog', 'Cat', 'Other'].map(opt => (
-                    <option key={opt} value={opt}>
-                      {opt === 'All' ? 'All Animals' : opt}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-2 gap-2.5 md:col-span-6 md:gap-3">
+                  <select
+                    aria-label="Filter by animal"
+                    value={animal}
+                    onChange={e => setAnimal(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/15 bg-cream/60 pl-3 pr-8 text-sm font-medium text-ink focus:bg-white"
+                  >
+                    {['All', 'Dog', 'Cat', 'Other'].map(opt => (
+                      <option key={opt} value={opt}>
+                        {opt === 'All' ? 'All Animals' : opt}
+                      </option>
+                    ))}
+                  </select>
 
-                <select
-                  aria-label="Filter by status"
-                  value={status}
-                  onChange={e => setStatus(e.target.value)}
-                  className="min-h-[44px] rounded-xl border border-emerald-950/15 bg-cream/60 px-3 text-sm font-medium text-ink focus:bg-white md:col-span-3"
-                >
-                  {['All', 'Active', 'In Progress', 'Resolved'].map(opt => (
-                    <option key={opt} value={opt}>
-                      {opt === 'All' ? 'All Statuses' : opt}
-                    </option>
-                  ))}
-                </select>
+                  <select
+                    aria-label="Filter by status"
+                    value={status}
+                    onChange={e => setStatus(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/15 bg-cream/60 pl-3 pr-8 text-sm font-medium text-ink focus:bg-white"
+                  >
+                    {['All', 'Active', 'In Progress', 'Resolved'].map(opt => (
+                      <option key={opt} value={opt}>
+                        {opt === 'All' ? 'All Statuses' : opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted">
@@ -1014,11 +1024,11 @@ export default function Page() {
                 Designed for residents and pet owners in <strong className="text-ink">Davao City</strong>, PawSafe makes
                 it easy to report animals, browse community updates, track recovery status, and coordinate help safely.
               </p>
-              <div className="mt-6 flex flex-wrap gap-3">
+              <div className="mt-6 grid grid-cols-1 gap-2.5 sm:flex sm:flex-wrap sm:gap-3">
                 <button
                   type="button"
                   onClick={() => go('Community')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white hover:bg-forest-dark"
+                  className="inline-flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white hover:bg-forest-dark sm:min-h-[44px] sm:w-auto"
                 >
                   Explore reports
                   <ArrowRight size={16} aria-hidden="true" />
@@ -1026,7 +1036,7 @@ export default function Page() {
                 <button
                   type="button"
                   onClick={() => startCreate()}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-emerald-950/15 bg-white px-5 text-sm font-semibold text-forest hover:bg-sage/60"
+                  className="inline-flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-950/15 bg-white px-5 text-sm font-semibold text-forest hover:bg-sage/60 sm:min-h-[44px] sm:w-auto"
                 >
                   <Plus size={16} aria-hidden="true" />
                   Submit a report
@@ -1194,13 +1204,13 @@ export default function Page() {
                 </p>
 
                 {user && detail.owner_id === user.id && (
-                  <div className="flex flex-wrap gap-2 border-t border-emerald-950/10 pt-4">
+                  <div className="grid grid-cols-2 gap-2 border-t border-emerald-950/10 pt-4 sm:flex sm:flex-wrap">
                     <button
                       type="button"
                       onClick={() => startEdit(detail)}
                       className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-4 text-sm font-semibold text-forest hover:bg-sage/60"
                     >
-                      Edit report / status
+                      Edit / status
                     </button>
                     <button
                       type="button"
@@ -1333,7 +1343,7 @@ export default function Page() {
                     <button
                       type="submit"
                       disabled={busy}
-                      className="min-h-[44px] cursor-pointer rounded-xl bg-forest px-5 text-sm font-semibold text-white transition-colors hover:bg-forest-dark disabled:opacity-50"
+                      className="min-h-[48px] w-full cursor-pointer rounded-xl bg-forest px-5 text-sm font-semibold text-white transition-colors hover:bg-forest-dark disabled:opacity-50 sm:min-h-[44px] sm:w-auto"
                     >
                       Post comment
                     </button>
@@ -1714,8 +1724,19 @@ export default function Page() {
               }}
               className="space-y-4 rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm"
             >
-              <div className="grid h-14 w-14 place-items-center rounded-2xl bg-sage text-forest">
-                <UserCircle size={34} aria-hidden="true" />
+              <div className="flex items-center gap-4 border-b border-emerald-950/10 pb-4">
+                <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-forest font-display text-lg font-extrabold text-white shadow-sm">
+                  {(name || user.email || 'P')
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map(part => part[0]?.toUpperCase() || '')
+                    .join('')}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate font-display text-lg font-bold text-ink">{name || 'Resident'}</p>
+                  <p className="truncate text-xs text-muted">{user.email || ''}</p>
+                </div>
               </div>
               <label className="block space-y-1.5 text-sm font-semibold text-ink">
                 <span>Display name</span>
