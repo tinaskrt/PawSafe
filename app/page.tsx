@@ -1,39 +1,1628 @@
 'use client';
-import {useEffect,useState} from 'react';
+
+import {useEffect, useState} from 'react';
 import type {FormEvent} from 'react';
 import type {User} from '@supabase/supabase-js';
-import {PawPrint,Bell,UserCircle,Search,Plus,MapPin,MessageCircle,Sparkles,ArrowRight,Heart,Menu,MoreVertical} from 'lucide-react';
-import {db,configured} from '../lib/db';
-type Report={id:string;owner_id:string;category:string;animal:string;title:string;description:string;location:string;contact_info:string|null;condition:string;photo_path:string|null;status:string;created_at:string};
-type Comment={id:string;owner_id:string;body:string;created_at:string};
-type Notice={id:string;report_id:string;message:string;read:boolean;created_at:string};
-const blank={category:'Stray',animal:'Dog',title:'',description:'',location:'',contact_info:'',condition:'Unknown',status:'Active'};
-const date=(s:string)=>new Date(s).toLocaleDateString();
-const contactHref=(s:string)=>{const v=s.trim();if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))return `mailto:${v}`;if(/^[+\d][\d\s().-]{5,}$/.test(v))return `tel:${v.replace(/[^\d+]/g,'')}`;return ''};
-function Photo({path}:{path:string|null}){const [url,setUrl]=useState('');useEffect(()=>{let live=true;setUrl('');if(path)db.storage.from('report-photos').createSignedUrl(path,3600).then(({data})=>{if(live)setUrl(data?.signedUrl||'')});return()=>{live=false}},[path]);return url?<img className="petphoto" src={url} alt="Reported animal"/>:<div className="petphoto placeholder"><PawPrint size={44}/></div>}
-export default function Page(){
- const [user,U]=useState<User|null>(null),[page,P]=useState('Home'),[reports,R]=useState<Report[]>([]),[notices,N]=useState<Notice[]>([]),[comments,C]=useState<Comment[]>([]),[selected,S]=useState(''),[editing,E]=useState<Report|null>(null),[form,F]=useState(blank),[file,File]=useState<File|null>(null),[query,Q]=useState(''),[category,K]=useState('All'),[animal,A]=useState('All'),[status,T]=useState('All'),[email,Email]=useState(''),[password,Password]=useState(''),[name,Name]=useState(''),[comment,CommentText]=useState(''),[message,M]=useState(''),[busy,B]=useState(false),[ready,Ready]=useState(false),[menu,MenuOpen]=useState(false),[commentMenu,CommentMenu]=useState(''),[editingComment,EditingComment]=useState(''),[commentEditText,CommentEditText]=useState(''),[aiWait,AiWait]=useState(0),[lastAi,LastAi]=useState('');
- useEffect(()=>{if(aiWait<=0)return;const t=setTimeout(()=>AiWait(v=>v-1),1000);return()=>clearTimeout(t)},[aiWait]);
- const go=(p:string)=>{M('');P(p);MenuOpen(false)};
- useEffect(()=>{if(!configured){Ready(true);return}db.auth.getSession().then(({data})=>{U(data.session?.user||null);Ready(true)});const {data}=db.auth.onAuthStateChange((_e,s)=>{U(s?.user||null)});return()=>data.subscription.unsubscribe()},[]);
- async function refresh(){const {data,error}=await db.from('reports').select('*').order('created_at',{ascending:false});if(error)M(error.message);else R(data||[]);const n=await db.from('notifications').select('*').order('created_at',{ascending:false});N(n.data||[])}
- useEffect(()=>{if(user){Name(user.user_metadata.display_name||'');Email(user.email||'');void refresh();const timer=setInterval(()=>{void refresh()},30000);return()=>clearInterval(timer)}else{R([]);N([])}},[user?.id]);
- useEffect(()=>{if(!user||!selected)return;db.from('comments').select('*').eq('report_id',selected).order('created_at').then(({data,error})=>{C(data||[]);if(error)M(error.message)})},[selected,user?.id,page]);
- const detail=reports.find(r=>r.id===selected);const mine=reports.filter(r=>r.owner_id===user?.id);
- const open=(id:string)=>{S(id);C([]);go('Report Details')};
- const create=(kind='Stray')=>{E(null);F({...blank,category:kind});File(null);LastAi('');go(user?'Create Report':'Login')};
- const edit=(r:Report)=>{E(r);F({category:r.category,animal:r.animal,title:r.title,description:r.description,location:r.location,contact_info:r.contact_info||'',condition:r.condition,status:r.status});File(null);LastAi('');go('Create Report')};
- async function run(fn:()=>Promise<void>){B(true);M('');try{await fn()}catch(e){M(e instanceof Error?e.message:String(e))}finally{B(false)}}
- async function auth(e:FormEvent){e.preventDefault();await run(async()=>{if(!configured)throw Error('Configure Supabase in .env.local first.');const result=page==='Register'?await db.auth.signUp({email,password,options:{data:{display_name:name}}}):await db.auth.signInWithPassword({email,password});if(result.error)throw result.error;if(result.data.session){go('Home')}else M('Check your email to confirm your account, then sign in.')})}
- async function save(e:FormEvent){e.preventDefault();if(!user)return;await run(async()=>{if(editing&&editing.owner_id!==user.id)throw Error('Only the person who posted this report can change its status.');let path=editing?.photo_path||null;let uploaded:string|null=null;if(file){if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5242880)throw Error('Choose a JPG, PNG or WebP image under 5 MB.');uploaded=`${user.id}/${crypto.randomUUID()}.${file.type.split('/')[1]}`;const up=await db.storage.from('report-photos').upload(uploaded,file);if(up.error)throw up.error;path=uploaded}const values={...form,status:editing?form.status:'Active',title:form.title.trim(),description:form.description.trim(),location:form.location.trim(),contact_info:form.contact_info.trim()||null,photo_path:path,owner_id:user.id};const result=editing?await db.from('reports').update(values).eq('id',editing.id).eq('owner_id',user.id):await db.from('reports').insert(values);if(result.error){if(uploaded)await db.storage.from('report-photos').remove([uploaded]);throw result.error}if(uploaded&&editing?.photo_path)await db.storage.from('report-photos').remove([editing.photo_path]);await refresh();go('My Reports')})}
- async function assist(){const payload={category:form.category,animal:form.animal.trim(),condition:form.condition.trim(),title:form.title.trim(),location:form.location.trim()};const key=JSON.stringify(payload);if(key===lastAi&&form.description.trim()){M('Update report details above before generating a new AI draft.');return}await run(async()=>{const {data}=await db.auth.getSession();const res=await fetch('/api/assist',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session?.access_token||''}`},body:key});const result=await res.json();if(!res.ok)throw Error(result.error);F(f=>({...f,description:result.text}));LastAi(key);AiWait(20)})}
- async function remove(r:Report){if(!confirm('Delete this report and its comments?'))return;await run(async()=>{const {error}=await db.from('reports').delete().eq('id',r.id);if(error)throw error;if(r.photo_path)await db.storage.from('report-photos').remove([r.photo_path]);await refresh();go('My Reports')})}
- async function postComment(e:FormEvent){e.preventDefault();if(!user||!comment.trim())return;await run(async()=>{const {error}=await db.from('comments').insert({report_id:selected,owner_id:user.id,body:comment.trim()});if(error)throw error;CommentText('');const result=await db.from('comments').select('*').eq('report_id',selected).order('created_at');C(result.data||[])})}
- async function saveCommentEdit(e:FormEvent,id:string){e.preventDefault();if(!user||!commentEditText.trim())return;await run(async()=>{const {data,error}=await db.from('comments').update({body:commentEditText.trim()}).eq('id',id).eq('owner_id',user.id).select('id').single();if(error||!data)throw error||Error('Unable to update comment.');C(old=>old.map(item=>item.id===id?{...item,body:commentEditText.trim()}:item));EditingComment('');CommentEditText('')})}
- const filtered=reports.filter(r=>{const kind=r.animal.trim().toLowerCase();const matchAnimal=animal==='All'||(animal==='Other'?kind!=='dog'&&kind!=='cat':kind===animal.toLowerCase());return(category==='All'||r.category===category)&&matchAnimal&&(status==='All'||r.status===status)&&`${r.title} ${r.location} ${r.description}`.toLowerCase().includes(query.toLowerCase())});
- const card=(r:Report,own=false)=><article className="report" key={r.id}><button className="photoBtn" onClick={()=>open(r.id)}><Photo path={r.photo_path}/></button><div className="reportbody"><div className="tags"><span className={'tag '+r.category.toLowerCase()}>{r.category}</span><span className="tag">{r.status}</span></div><h3>{r.title}</h3><p className="muted location"><MapPin size={15}/>{r.location}</p><p className="excerpt">{r.description}</p><div className="cardfoot"><small>{date(r.created_at)}</small><button className="link" onClick={()=>open(r.id)}>View details <ArrowRight size={15}/></button></div>{own&&<div className="actions"><button className="secondary" onClick={()=>edit(r)}>Edit / status</button><button className="danger" onClick={()=>remove(r)}>Delete</button></div>}</div></article>;
- const nav=['Home','Community','Create Report','My Reports'];
- return <><header><div className="navwrap"><button className="brand" onClick={()=>go('Home')}><PawPrint size={30}/> PawSafe<span>.</span></button><button className="mobile" aria-label="Menu" onClick={()=>MenuOpen(!menu)}><Menu/></button><nav className={menu?'open':''}>{nav.map(n=><button key={n} className={page===n?'active':''} onClick={()=>n==='Create Report'?create():go(n)}>{n}</button>)}</nav><div className="navright">{user?<><button aria-label="Notifications" className="iconbtn" onClick={()=>go('Notifications')}><Bell size={21}/>{notices.some(n=>!n.read)&&<i/>}</button><button aria-label="Profile" className="iconbtn" onClick={()=>go('Profile')}><UserCircle size={26}/></button></>:<button className="primary" onClick={()=>go('Login')}>Sign in</button>}</div></div></header><main>
- {!configured&&<div className="notice">Setup required: connect your Supabase project using .env.local. See README.</div>}{message&&<div role="status" className="notice">{message}</div>}
- {page==='Home'?<><section className="hero"><div className="herocopy"><span className="eyebrow">A SAFER COMMUNITY FOR EVERY PAW</span><h1>Together, we bring<br/>paws home.</h1><p>Report stray animals, find missing pets, and help your community make a difference.</p><div className="actions"><button className="primary" onClick={()=>create()}><Plus size={18}/> Report an animal</button><button className="secondary" onClick={()=>go('Community')}>Browse reports <ArrowRight size={16}/></button></div></div></section><section className="section"><div className="heading"><div><span className="eyebrow">TAKE ACTION</span><h2>How can we help?</h2></div></div><div className="grid3">{['Stray','Lost','Found'].map((k,i)=><button className="quick" key={k} onClick={()=>create(k)}>{i===0?<PawPrint/>:i===1?<Search/>:<Heart/>}<h3>Report {k==='Stray'?'a stray animal':`a ${k.toLowerCase()} pet`}</h3><p>{['Share a sighting with your community.','Help bring your missing pet home.','Help a found pet reunite with its owner.'][i]}</p><span>Get started <ArrowRight size={15}/></span></button>)}</div></section>{user&&<section className="section"><div className="heading"><h2>Recent reports</h2><button className="link" onClick={()=>go('Community')}>View all <ArrowRight size={16}/></button></div><div className="grid3">{reports.slice(0,3).map(r=>card(r))}</div>{!reports.length&&<p className="empty">No reports yet.</p>}</section>}</>:page==='Login'||page==='Register'?<section className="auth panel"><PawPrint className="green" size={36}/><h1>{page==='Login'?'Welcome back':'Join PawSafe'}</h1><p className="muted">Connect with your animal-loving community.</p><form onSubmit={auth}>{page==='Register'&&<label>Display name<input required maxLength={60} value={name} onChange={e=>Name(e.target.value)}/></label>}<label>Email<input type="email" required value={email} onChange={e=>Email(e.target.value)}/></label><label>Password<input type="password" required minLength={8} value={password} onChange={e=>Password(e.target.value)}/></label><button className="primary" disabled={busy}>{busy?'Please wait…':page==='Login'?'Sign in':'Create account'}</button></form><button className="link" onClick={()=>go(page==='Login'?'Register':'Login')}>{page==='Login'?'New here? Create an account':'Already registered? Sign in'}</button></section>:!ready?<p>Loading…</p>:!user?<section className="panel empty"><h2>Join the PawSafe community</h2><p>Sign in to view and contribute animal reports.</p><button className="primary" onClick={()=>go('Login')}>Sign in</button></section>:page==='Community'?<><div className="heading"><div><h1>Community</h1><p className="muted">Find animals and share helpful updates.</p></div><button className="primary" onClick={()=>create()}><Plus size={18}/> Create report</button></div><div className="filters"><label className="search"><Search size={18}/><input aria-label="Search reports" placeholder="Search animal or location" value={query} onChange={e=>Q(e.target.value)}/></label>{[[category,K,['All','Stray','Lost','Found'],'Category'],[animal,A,['All','Dog','Cat','Other'],'Animal'],[status,T,['All','Active','In Progress','Resolved'],'Status']].map(([v,set,opts,label])=><select key={String(label)} aria-label={String(label)} value={String(v)} onChange={e=>(set as (s:string)=>void)(e.target.value)}>{(opts as string[]).map(o=><option key={o} value={o}>{o==='All'?`All ${label}s`:o}</option>)}</select>)}</div><div className="grid3">{filtered.map(r=>card(r))}</div>{!filtered.length&&<p className="empty">No matching reports.</p>}</>:page==='Create Report'?<section className="formpage"><h1>{editing?'Edit report':'Create a report'}</h1><p className="muted">Share accurate details. Do not include exact private home addresses.</p><form className="panel" onSubmit={save}><label>Report category<div className="categoryrow">{['Stray','Lost','Found'].map(k=><button type="button" key={k} className={form.category===k?'chosen':'secondary'} onClick={()=>F({...form,category:k})}>{k}</button>)}</div></label><div className="two"><label>Animal type<input required maxLength={50} placeholder="e.g. Dog, Cat, Rabbit" value={form.animal} onChange={e=>F({...form,animal:e.target.value})}/></label><label>Observed condition<input required maxLength={100} placeholder="e.g. Appears healthy, needs assistance" value={form.condition} onChange={e=>F({...form,condition:e.target.value})}/></label></div><label>Report title<input required maxLength={100} value={form.title} onChange={e=>F({...form,title:e.target.value})}/></label><label>Last seen location / barangay<input required maxLength={150} value={form.location} onChange={e=>F({...form,location:e.target.value})}/></label><label>Contact info (optional)<input type="text" maxLength={254} autoComplete="off" placeholder="Phone number or email" value={form.contact_info} onChange={e=>F({...form,contact_info:e.target.value})}/><small>Visible to community members viewing this report.</small></label><label>Animal photo (optional)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>File(e.target.files?.[0]||null)}/><small>JPG, PNG or WebP, maximum 5 MB.</small></label><label>Description<textarea required maxLength={2000} rows={5} value={form.description} onChange={e=>F({...form,description:e.target.value})}/></label><button type="button" className="secondary" disabled={busy||aiWait>0||!form.title.trim()} onClick={assist}><Sparkles size={17}/> {aiWait>0?`AI Assist (${aiWait}s)`:'AI Assist — generate description'}</button><small className="muted">AI uses the details entered above. Review and edit before posting.</small>{editing&&<label>Report status<select value={form.status} onChange={e=>F({...form,status:e.target.value})}>{['Active','In Progress','Resolved'].map(k=><option key={k}>{k}</option>)}</select></label>}<button className="primary" disabled={busy}>{busy?'Please wait…':editing?'Save changes':'Publish report'}</button></form></section>:page==='My Reports'?<><div className="heading"><div><h1>My Reports</h1><p className="muted">Manage your reports and update confirmed outcomes.</p></div><button className="primary" onClick={()=>create()}><Plus size={18}/> New report</button></div><div className="grid3">{mine.map(r=>card(r,true))}</div>{!mine.length&&<p className="empty">You have not posted any reports yet.</p>}</>:page==='Report Details'?detail?<section className="formpage"><button className="link" onClick={()=>go('Community')}>← Back to community</button><article className="panel detail"><Photo path={detail.photo_path}/><div className="tags"><span className="tag">{detail.category}</span><span className="tag">{detail.status}</span></div><h1>{detail.title}</h1><p className="location muted"><MapPin size={16}/>{detail.location} · {date(detail.created_at)}</p>{detail.contact_info&&<p>Contact: {contactHref(detail.contact_info)?<a className="link" href={contactHref(detail.contact_info)}>{detail.contact_info}</a>:<span>{detail.contact_info}</span>}</p>}<p>{detail.animal} · {detail.condition}</p><p className="preserve">{detail.description}</p>{detail.owner_id===user.id&&<button className="secondary" onClick={()=>edit(detail)}>Edit report / status</button>}</article><section className="panel"><h2><MessageCircle size={21}/> Community updates</h2>{comments.map(c=><div className="comment" key={c.id}><div className="comment-head"><div><strong>{c.owner_id===user.id?'You':'Community member'}</strong><small>{date(c.created_at)}</small></div>{c.owner_id===user.id&&<div className="comment-menu-wrap"><button type="button" className="comment-menu-trigger" aria-label="Comment options" aria-expanded={commentMenu===c.id} onClick={()=>CommentMenu(commentMenu===c.id?'':c.id)}><MoreVertical size={19}/></button>{commentMenu===c.id&&<div className="comment-menu"><button type="button" onClick={()=>{EditingComment(c.id);CommentEditText(c.body);CommentMenu('')}}>Edit</button><button type="button" onClick={()=>run(async()=>{const {error}=await db.from('comments').delete().eq('id',c.id).eq('owner_id',user.id);if(error)throw error;C(old=>old.filter(x=>x.id!==c.id));CommentMenu('')})}>Delete</button></div>}</div>}</div>{editingComment===c.id?<form className="comment-edit" onSubmit={e=>saveCommentEdit(e,c.id)}><textarea required maxLength={1000} value={commentEditText} onChange={e=>CommentEditText(e.target.value)}/><div className="actions"><button className="primary" disabled={busy}>Save</button><button type="button" className="secondary" onClick={()=>{EditingComment('');CommentEditText('')}}>Cancel</button></div></form>:<p className="preserve">{c.body}</p>}</div>)}{!comments.length&&<p className="muted">No updates yet.</p>}<form onSubmit={postComment}><label>Share a sighting or update<textarea required maxLength={1000} value={comment} onChange={e=>CommentText(e.target.value)}/></label><button className="primary" disabled={busy}>Post comment</button></form></section></section>:<p className="empty">Report unavailable.</p>:page==='Notifications'?<section className="formpage"><h1>Notifications</h1><p className="muted">Updates on your animal reports.</p><div className="panel">{notices.map(n=><button className={'notification '+(!n.read?'unread':'')} key={n.id} onClick={()=>run(async()=>{const {error}=await db.from('notifications').update({read:true}).eq('id',n.id);if(error)throw error;N(old=>old.map(x=>x.id===n.id?{...x,read:true}:x));open(n.report_id)})}><Bell size={20}/><span>{n.message}<small>{date(n.created_at)}</small></span><ArrowRight size={16}/></button>)}{!notices.length&&<p className="muted">No notifications yet.</p>}</div></section>:<section className="formpage"><h1>My Profile</h1><form className="panel" onSubmit={e=>{e.preventDefault();void run(async()=>{const {error}=await db.auth.updateUser({data:{display_name:name}});if(error)throw error;M('Profile updated.')})}}><UserCircle size={56} className="green"/><label>Display name<input required maxLength={60} value={name} onChange={e=>Name(e.target.value)}/></label><label>Email<input disabled value={user.email||''}/></label><button className="primary" disabled={busy}>Save profile</button><button type="button" className="secondary" onClick={()=>run(async()=>{const {error}=await db.auth.signOut();if(error)throw error;go('Home')})}>Sign out</button></form></section>}
- </main><footer><PawPrint size={18}/> PawSafe · Community-driven animal reporting <span>Observe safely. Contact qualified animal welfare services when needed.</span></footer></>}
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bell,
+  Compass,
+  FolderHeart,
+  Heart,
+  Home,
+  LogIn,
+  MapPin,
+  MessageCircle,
+  MoreVertical,
+  PawPrint,
+  Plus,
+  PlusCircle,
+  Search,
+  Sparkles,
+  UserCircle,
+  X,
+} from 'lucide-react';
+import {db, configured} from '../lib/db';
+
+type Report = {
+  id: string;
+  owner_id: string;
+  category: string;
+  animal: string;
+  title: string;
+  description: string;
+  location: string;
+  contact_info: string | null;
+  condition: string;
+  photo_path: string | null;
+  status: string;
+  created_at: string;
+};
+
+type Comment = {
+  id: string;
+  owner_id: string;
+  body: string;
+  created_at: string;
+};
+
+type Notice = {
+  id: string;
+  report_id: string;
+  message: string;
+  read: boolean;
+  created_at: string;
+};
+
+const blank = {
+  category: 'Stray',
+  animal: 'Dog',
+  title: '',
+  description: '',
+  location: '',
+  contact_info: '',
+  condition: 'Unknown',
+  status: 'Active',
+};
+
+const formatDate = (s: string) =>
+  new Date(s).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+
+const contactHref = (s: string) => {
+  const v = s.trim();
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return `mailto:${v}`;
+  if (/^[+\d][\d\s().-]{5,}$/.test(v)) return `tel:${v.replace(/[^\d+]/g, '')}`;
+  return '';
+};
+
+const categoryBadgeClass = (cat: string) => {
+  if (cat === 'Lost') return 'bg-amber-100 text-amber-900 border-amber-200';
+  if (cat === 'Found') return 'bg-emerald-100 text-emerald-900 border-emerald-200';
+  return 'bg-sky-100 text-sky-900 border-sky-200';
+};
+
+const statusBadgeClass = (st: string) => {
+  if (st === 'Resolved') return 'bg-slate-100 text-slate-700 border-slate-200';
+  if (st === 'In Progress') return 'bg-orange-100 text-orange-900 border-orange-200';
+  return 'bg-emerald-50 text-forest border-emerald-200';
+};
+
+const statusDotClass = (st: string) => {
+  if (st === 'Resolved') return 'bg-slate-400';
+  if (st === 'In Progress') return 'bg-orange-500';
+  return 'bg-emerald-600';
+};
+
+function Photo({path, detail = false}: {path: string | null; detail?: boolean}) {
+  const [url, setUrl] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    setUrl('');
+    if (path && configured) {
+      db.storage
+        .from('report-photos')
+        .createSignedUrl(path, 3600)
+        .then(({data}) => {
+          if (live) setUrl(data?.signedUrl || '');
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [path]);
+
+  const frameClass = detail
+    ? 'aspect-[16/10] max-h-[420px] w-full rounded-2xl overflow-hidden bg-sage/70'
+    : 'aspect-[16/10] w-full overflow-hidden bg-sage/70';
+
+  if (url) {
+    return (
+      <div className={frameClass}>
+        <img
+          src={url}
+          alt="Reported animal"
+          loading={detail ? 'eager' : 'lazy'}
+          className={`h-full w-full object-cover ${
+            detail ? '' : 'transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none'
+          }`}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`${frameClass} grid place-items-center text-forest/40`}>
+      <PawPrint size={detail ? 56 : 40} aria-hidden="true" />
+    </div>
+  );
+}
+
+export default function Page() {
+  const [user, setUser] = useState<User | null>(null);
+  const [page, setPage] = useState('Home');
+  const [reports, setReports] = useState<Report[]>([]);
+  const [reportsLoading, setReportsLoading] = useState(true);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [selected, setSelected] = useState('');
+  const [editing, setEditing] = useState<Report | null>(null);
+  const [form, setForm] = useState(blank);
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('All');
+  const [animal, setAnimal] = useState('All');
+  const [status, setStatus] = useState('All');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [comment, setComment] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [commentMenu, setCommentMenu] = useState('');
+  const [editingComment, setEditingComment] = useState('');
+  const [commentEditText, setCommentEditText] = useState('');
+  const [aiWait, setAiWait] = useState(0);
+  const [lastAi, setLastAi] = useState('');
+
+  useEffect(() => {
+    if (aiWait <= 0) return;
+    const t = setTimeout(() => setAiWait(v => v - 1), 1000);
+    return () => clearTimeout(t);
+  }, [aiWait]);
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl('');
+      return;
+    }
+    const nextUrl = URL.createObjectURL(file);
+    setPreviewUrl(nextUrl);
+    return () => URL.revokeObjectURL(nextUrl);
+  }, [file]);
+
+  const go = (nextPage: string) => {
+    setMessage('');
+    setPage(nextPage);
+    if (typeof window !== 'undefined') window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+
+  useEffect(() => {
+    if (!configured) {
+      setReady(true);
+      setReportsLoading(false);
+      return;
+    }
+    db.auth.getSession().then(({data}) => {
+      setUser(data.session?.user || null);
+      setReady(true);
+    });
+    const {data} = db.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user || null);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  async function refresh(activeUser: User | null = user) {
+    if (!configured) return;
+    const {data, error} = await db.from('reports').select('*').order('created_at', {ascending: false});
+    setReportsLoading(false);
+    if (error) setMessage(error.message);
+    else setReports(data || []);
+
+    if (activeUser) {
+      const n = await db.from('notifications').select('*').order('created_at', {ascending: false});
+      setNotices(n.data || []);
+    } else {
+      setNotices([]);
+    }
+  }
+
+  useEffect(() => {
+    if (user) {
+      setName(user.user_metadata.display_name || '');
+      setEmail(user.email || '');
+    } else {
+      setNotices([]);
+    }
+    if (!configured) return;
+    void refresh(user);
+    const timer = setInterval(() => {
+      void refresh(user);
+    }, 30000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!configured || !selected) return;
+    db.from('comments')
+      .select('*')
+      .eq('report_id', selected)
+      .order('created_at')
+      .then(({data, error}) => {
+        setComments(data || []);
+        if (error) setMessage(error.message);
+      });
+  }, [selected, user?.id, page]);
+
+  const detail = reports.find(r => r.id === selected);
+  const mine = reports.filter(r => r.owner_id === user?.id);
+  const unreadCount = notices.filter(n => !n.read).length;
+  const activeCount = reports.filter(r => r.status !== 'Resolved').length;
+  const resolvedCount = reports.filter(r => r.status === 'Resolved').length;
+
+  const openReport = (id: string) => {
+    setSelected(id);
+    setComments([]);
+    setCommentMenu('');
+    setEditingComment('');
+    go('Report Details');
+  };
+
+  const startCreate = (kind = 'Stray') => {
+    setEditing(null);
+    setForm({...blank, category: kind});
+    setFile(null);
+    setLastAi('');
+    go(user ? 'Create Report' : 'Login');
+  };
+
+  const startEdit = (r: Report) => {
+    setEditing(r);
+    setForm({
+      category: r.category,
+      animal: r.animal,
+      title: r.title,
+      description: r.description,
+      location: r.location,
+      contact_info: r.contact_info || '',
+      condition: r.condition,
+      status: r.status,
+    });
+    setFile(null);
+    setLastAi('');
+    go('Create Report');
+  };
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setMessage('');
+    try {
+      await fn();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAuth(e: FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      if (!configured) throw Error('Configure Supabase in .env.local first.');
+      const result =
+        page === 'Register'
+          ? await db.auth.signUp({email, password, options: {data: {display_name: name}}})
+          : await db.auth.signInWithPassword({email, password});
+      if (result.error) throw result.error;
+      if (result.data.session) {
+        go('Home');
+      } else {
+        setMessage('Check your email to confirm your account, then sign in.');
+      }
+    });
+  }
+
+  async function saveReport(e: FormEvent) {
+    e.preventDefault();
+    if (!user) return;
+    await run(async () => {
+      if (editing && editing.owner_id !== user.id) {
+        throw Error('Only the person who posted this report can change its status.');
+      }
+      let path = editing?.photo_path || null;
+      let uploaded: string | null = null;
+      if (file) {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5242880) {
+          throw Error('Choose a JPG, PNG or WebP image under 5 MB.');
+        }
+        uploaded = `${user.id}/${crypto.randomUUID()}.${file.type.split('/')[1]}`;
+        const up = await db.storage.from('report-photos').upload(uploaded, file);
+        if (up.error) throw up.error;
+        path = uploaded;
+      }
+      const values = {
+        ...form,
+        status: editing ? form.status : 'Active',
+        title: form.title.trim(),
+        description: form.description.trim(),
+        location: form.location.trim(),
+        contact_info: form.contact_info.trim() || null,
+        photo_path: path,
+        owner_id: user.id,
+      };
+      const result = editing
+        ? await db.from('reports').update(values).eq('id', editing.id).eq('owner_id', user.id)
+        : await db.from('reports').insert(values);
+      if (result.error) {
+        if (uploaded) await db.storage.from('report-photos').remove([uploaded]);
+        throw result.error;
+      }
+      if (uploaded && editing?.photo_path) {
+        await db.storage.from('report-photos').remove([editing.photo_path]);
+      }
+      await refresh(user);
+      go('My Reports');
+    });
+  }
+
+  async function handleAssist() {
+    const payload = {
+      category: form.category,
+      animal: form.animal.trim(),
+      condition: form.condition.trim(),
+      title: form.title.trim(),
+      location: form.location.trim(),
+    };
+    const key = JSON.stringify(payload);
+    if (key === lastAi && form.description.trim()) {
+      setMessage('Update report details above before generating a new AI draft.');
+      return;
+    }
+    await run(async () => {
+      const {data} = await db.auth.getSession();
+      const res = await fetch('/api/assist', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session?.access_token || ''}`,
+        },
+        body: key,
+      });
+      const result = await res.json();
+      if (!res.ok) throw Error(result.error);
+      setForm(f => ({...f, description: result.text}));
+      setLastAi(key);
+      setAiWait(20);
+    });
+  }
+
+  async function removeReport(r: Report) {
+    if (!confirm('Delete this report and its comments?')) return;
+    await run(async () => {
+      const {error} = await db.from('reports').delete().eq('id', r.id);
+      if (error) throw error;
+      if (r.photo_path) await db.storage.from('report-photos').remove([r.photo_path]);
+      await refresh(user);
+      go('My Reports');
+    });
+  }
+
+  async function postComment(e: FormEvent) {
+    e.preventDefault();
+    if (!user || !comment.trim()) return;
+    await run(async () => {
+      const {error} = await db.from('comments').insert({
+        report_id: selected,
+        owner_id: user.id,
+        body: comment.trim(),
+      });
+      if (error) throw error;
+      setComment('');
+      const result = await db.from('comments').select('*').eq('report_id', selected).order('created_at');
+      setComments(result.data || []);
+    });
+  }
+
+  async function saveCommentEdit(e: FormEvent, id: string) {
+    e.preventDefault();
+    if (!user || !commentEditText.trim()) return;
+    await run(async () => {
+      const {data, error} = await db
+        .from('comments')
+        .update({body: commentEditText.trim()})
+        .eq('id', id)
+        .eq('owner_id', user.id)
+        .select('id')
+        .single();
+      if (error || !data) throw error || Error('Unable to update comment.');
+      setComments(old => old.map(item => (item.id === id ? {...item, body: commentEditText.trim()} : item)));
+      setEditingComment('');
+      setCommentEditText('');
+    });
+  }
+
+  const filtered = reports.filter(r => {
+    const kind = r.animal.trim().toLowerCase();
+    const matchAnimal =
+      animal === 'All' || (animal === 'Other' ? kind !== 'dog' && kind !== 'cat' : kind === animal.toLowerCase());
+    const haystack = `${r.title} ${r.location} ${r.animal} ${r.description}`.toLowerCase();
+    return (
+      (category === 'All' || r.category === category) &&
+      matchAnimal &&
+      (status === 'All' || r.status === status) &&
+      haystack.includes(query.trim().toLowerCase())
+    );
+  });
+
+  const hasFilters = category !== 'All' || animal !== 'All' || status !== 'All' || Boolean(query.trim());
+
+  const clearFilters = () => {
+    setQuery('');
+    setCategory('All');
+    setAnimal('All');
+    setStatus('All');
+  };
+
+  const renderCard = (r: Report, own = false) => (
+    <article
+      key={r.id}
+      className="group flex flex-col overflow-hidden rounded-2xl border border-emerald-950/10 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-forest/30 hover:shadow-md motion-reduce:transition-none"
+    >
+      <button
+        type="button"
+        onClick={() => openReport(r.id)}
+        className="relative block w-full cursor-pointer text-left"
+        aria-label={`Open report: ${r.title}`}
+      >
+        <Photo path={r.photo_path} />
+        <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold shadow-sm ${categoryBadgeClass(
+              r.category
+            )}`}
+          >
+            {r.category}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold shadow-sm ${statusBadgeClass(
+              r.status
+            )}`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass(r.status)}`} aria-hidden="true" />
+            {r.status}
+          </span>
+        </div>
+      </button>
+
+      <div className="flex flex-1 flex-col gap-2.5 p-4 sm:p-5">
+        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+          <span className="rounded-md bg-sage/80 px-2 py-0.5 text-ink">{r.animal}</span>
+          <span className="truncate">{r.condition}</span>
+        </div>
+
+        <h3 className="font-display text-lg font-bold leading-snug text-ink line-clamp-1">{r.title}</h3>
+
+        <p className="flex items-center gap-1.5 text-sm text-muted">
+          <MapPin size={15} className="shrink-0 text-forest" aria-hidden="true" />
+          <span className="truncate">{r.location}</span>
+        </p>
+
+        <p className="line-clamp-2 text-sm leading-relaxed text-muted">{r.description}</p>
+
+        <div className="mt-auto flex items-center justify-between border-t border-emerald-950/10 pt-3">
+          <time className="text-xs font-medium text-muted">{formatDate(r.created_at)}</time>
+          <button
+            type="button"
+            onClick={() => openReport(r.id)}
+            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-forest transition-colors hover:bg-sage/60"
+          >
+            View details
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>
+        </div>
+
+        {own && (
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => startEdit(r)}
+              className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-3 text-sm font-semibold text-forest transition-colors hover:bg-sage/50"
+            >
+              Edit / status
+            </button>
+            <button
+              type="button"
+              onClick={() => removeReport(r)}
+              className="min-h-[44px] cursor-pointer rounded-xl border border-red-200 bg-white px-3 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50"
+            >
+              Delete
+            </button>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+
+  const renderAuthGate = (title: string, subtitle: string) => (
+    <section className="mx-auto max-w-md rounded-2xl border border-emerald-950/10 bg-white p-6 text-center shadow-sm sm:p-8">
+      <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-sage text-forest">
+        <PawPrint size={28} aria-hidden="true" />
+      </div>
+      <h1 className="font-display text-2xl font-bold text-ink">{title}</h1>
+      <p className="mt-2 text-sm text-muted">{subtitle}</p>
+      <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+        <button
+          type="button"
+          onClick={() => go('Login')}
+          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white transition-colors hover:bg-forest-dark"
+        >
+          <LogIn size={16} aria-hidden="true" />
+          Sign in
+        </button>
+        <button
+          type="button"
+          onClick={() => go('Register')}
+          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-emerald-950/15 bg-white px-5 text-sm font-semibold text-forest transition-colors hover:bg-sage/60"
+        >
+          Create account
+        </button>
+      </div>
+    </section>
+  );
+
+  const navItems = [
+    {id: 'Home', label: 'Home', icon: Home},
+    {id: 'Community', label: 'Community', icon: Compass},
+    {id: 'Create Report', label: 'Report', icon: PlusCircle},
+    {id: 'My Reports', label: 'My Reports', icon: FolderHeart},
+  ];
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      {/* Sticky Top Header */}
+      <header className="sticky top-0 z-30 border-b border-emerald-950/10 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <button
+            type="button"
+            onClick={() => go('Home')}
+            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 font-display text-xl font-extrabold tracking-tight text-forest sm:text-2xl"
+          >
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest text-white shadow-sm">
+              <PawPrint size={20} aria-hidden="true" />
+            </span>
+            <span>
+              PawSafe<span className="text-emerald-600">.</span>
+            </span>
+          </button>
+
+          {/* Desktop Navigation */}
+          <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
+            {navItems.map(item => {
+              const active = page === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => (item.id === 'Create Report' ? startCreate() : go(item.id))}
+                  className={`min-h-[44px] cursor-pointer rounded-xl px-4 text-sm font-semibold transition-colors ${
+                    active ? 'bg-sage text-forest' : 'text-muted hover:bg-sage/50 hover:text-ink'
+                  }`}
+                >
+                  {item.id === 'Create Report' ? 'Create Report' : item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Actions */}
+          <div className="flex items-center gap-2">
+            {user ? (
+              <>
+                <button
+                  type="button"
+                  aria-label={unreadCount ? `Notifications (${unreadCount} unread)` : 'Notifications'}
+                  onClick={() => go('Notifications')}
+                  className={`relative grid h-11 w-11 cursor-pointer place-items-center rounded-xl transition-colors ${
+                    page === 'Notifications' ? 'bg-sage text-forest' : 'text-forest hover:bg-sage/60'
+                  }`}
+                >
+                  <Bell size={20} aria-hidden="true" />
+                  {unreadCount > 0 && (
+                    <span className="absolute right-1.5 top-1.5 grid min-h-[18px] min-w-[18px] place-items-center rounded-full bg-orange-600 px-1 text-[11px] font-bold text-white">
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Profile"
+                  onClick={() => go('Profile')}
+                  className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${
+                    page === 'Profile'
+                      ? 'border-forest/30 bg-sage text-forest'
+                      : 'border-emerald-950/10 bg-white text-ink hover:bg-sage/50'
+                  }`}
+                >
+                  <UserCircle size={20} className="text-forest" aria-hidden="true" />
+                  <span className="hidden max-w-[110px] truncate sm:inline">
+                    {name || user.email?.split('@')[0] || 'Profile'}
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => go('Login')}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-forest-dark"
+              >
+                <LogIn size={16} aria-hidden="true" />
+                Sign in
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-6 sm:px-6 sm:pt-8 md:pb-16">
+        {!configured && (
+          <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
+            Setup required: connect your Supabase project using `.env.local`. See README.
+          </div>
+        )}
+
+        {message && (
+          <div
+            role="status"
+            className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950"
+          >
+            <span>{message}</span>
+            <button
+              type="button"
+              aria-label="Dismiss message"
+              onClick={() => setMessage('')}
+              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-amber-900 hover:bg-amber-200/60"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* HOME */}
+        {page === 'Home' ? (
+          <div className="space-y-10 sm:space-y-12">
+            <section className="hero-bg relative overflow-hidden rounded-3xl border border-emerald-950/10 p-6 shadow-sm sm:p-10 lg:p-14">
+              <div className="max-w-lg">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-bold uppercase tracking-wider text-forest shadow-sm backdrop-blur-sm">
+                  <PawPrint size={13} aria-hidden="true" />
+                  A safer community for every paw
+                </span>
+                <h1 className="mt-4 font-display text-3xl font-extrabold leading-[1.12] tracking-tight text-ink sm:text-5xl">
+                  Together, we bring paws home.
+                </h1>
+                <p className="mt-4 max-w-md text-base leading-relaxed text-ink/80">
+                  Report stray animals, track lost and found pets, and share sightings across your community.
+                </p>
+                <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => startCreate()}
+                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-forest-dark"
+                  >
+                    <Plus size={18} aria-hidden="true" />
+                    Report an animal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => go('Community')}
+                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-950/15 bg-white/95 px-5 text-sm font-semibold text-forest shadow-sm transition-colors hover:bg-white"
+                  >
+                    Browse all reports
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Live Community Stats */}
+            <section aria-label="Community summary" className="grid grid-cols-3 gap-3 sm:gap-5">
+              {[
+                {label: 'Total Reports', value: reports.length, tone: 'text-ink'},
+                {label: 'Active Cases', value: activeCount, tone: 'text-forest'},
+                {label: 'Reunited / Resolved', value: resolvedCount, tone: 'text-emerald-700'},
+              ].map(stat => (
+                <div
+                  key={stat.label}
+                  className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-center shadow-sm sm:p-5"
+                >
+                  <div className={`font-display text-2xl font-extrabold sm:text-3xl ${stat.tone}`}>
+                    {reportsLoading ? '—' : stat.value}
+                  </div>
+                  <div className="mt-1 text-xs font-semibold text-muted sm:text-sm">{stat.label}</div>
+                </div>
+              ))}
+            </section>
+
+            {/* Quick Actions */}
+            <section>
+              <div className="mb-5">
+                <span className="text-xs font-bold uppercase tracking-wider text-forest">Take action</span>
+                <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink">How can we help?</h2>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                {[
+                  {
+                    kind: 'Stray',
+                    title: 'Report a stray animal',
+                    desc: 'Share a safe sighting and location with nearby residents.',
+                    icon: PawPrint,
+                  },
+                  {
+                    kind: 'Lost',
+                    title: 'Report a lost pet',
+                    desc: 'Alert the community quickly to help bring your pet home.',
+                    icon: Search,
+                  },
+                  {
+                    kind: 'Found',
+                    title: 'Report a found pet',
+                    desc: 'Post details so a found pet can reunite with its owner.',
+                    icon: Heart,
+                  },
+                ].map(item => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      onClick={() => startCreate(item.kind)}
+                      className="group flex cursor-pointer flex-col items-start gap-3 rounded-2xl border border-emerald-950/10 bg-white p-5 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-forest/35 hover:shadow-md motion-reduce:transition-none sm:p-6"
+                    >
+                      <span className="grid h-11 w-11 place-items-center rounded-xl bg-sage text-forest transition-colors group-hover:bg-forest group-hover:text-white">
+                        <Icon size={22} aria-hidden="true" />
+                      </span>
+                      <h3 className="font-display text-lg font-bold text-ink">{item.title}</h3>
+                      <p className="text-sm leading-relaxed text-muted">{item.desc}</p>
+                      <span className="mt-auto inline-flex items-center gap-1.5 text-sm font-semibold text-forest">
+                        Get started
+                        <ArrowRight size={15} aria-hidden="true" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Public Recent Reports (visible to guests & signed-in users) */}
+            <section>
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-forest">Live community feed</span>
+                  <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink">Recent reports</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => go('Community')}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-forest hover:bg-sage/60"
+                >
+                  View all ({reports.length})
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              {reportsLoading ? (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {[0, 1, 2].map(n => (
+                    <div
+                      key={n}
+                      className="h-80 animate-pulse rounded-2xl border border-emerald-950/10 bg-white p-4"
+                    >
+                      <div className="aspect-[16/10] rounded-xl bg-sage/70" />
+                      <div className="mt-4 h-4 w-2/3 rounded bg-sage/80" />
+                      <div className="mt-2 h-3 w-1/2 rounded bg-sage/60" />
+                    </div>
+                  ))}
+                </div>
+              ) : reports.length ? (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {reports.slice(0, 6).map(r => renderCard(r))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-emerald-950/15 bg-white p-10 text-center">
+                  <p className="text-sm text-muted">No reports posted yet. Be the first to share a sighting.</p>
+                </div>
+              )}
+            </section>
+          </div>
+        ) : page === 'Community' ? (
+          /* PUBLIC COMMUNITY FEED */
+          <div className="space-y-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div>
+                <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink">Community Reports</h1>
+                <p className="mt-1 text-sm text-muted">
+                  Browse all stray, lost, and found reports. Anyone can view; sign in to post or comment.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => startCreate()}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-forest-dark"
+              >
+                <Plus size={18} aria-hidden="true" />
+                Create report
+              </button>
+            </div>
+
+            {/* Filter Bar */}
+            <div className="space-y-3 rounded-2xl border border-emerald-950/10 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+                {['All', 'Stray', 'Lost', 'Found'].map(cat => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(cat)}
+                    className={`min-h-[40px] cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors ${
+                      category === cat
+                        ? 'bg-forest text-white shadow-sm'
+                        : 'bg-sage/60 text-ink hover:bg-sage'
+                    }`}
+                  >
+                    {cat === 'All' ? 'All posts' : cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                <label className="relative block md:col-span-6">
+                  <span className="sr-only">Search reports</span>
+                  <Search
+                    size={18}
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    placeholder="Search title, animal, or barangay..."
+                    value={query}
+                    onChange={e => setQuery(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/15 bg-cream/60 pl-10 pr-4 text-sm text-ink placeholder:text-muted focus:bg-white"
+                  />
+                </label>
+
+                <select
+                  aria-label="Filter by animal"
+                  value={animal}
+                  onChange={e => setAnimal(e.target.value)}
+                  className="min-h-[44px] rounded-xl border border-emerald-950/15 bg-cream/60 px-3 text-sm font-medium text-ink focus:bg-white md:col-span-3"
+                >
+                  {['All', 'Dog', 'Cat', 'Other'].map(opt => (
+                    <option key={opt} value={opt}>
+                      {opt === 'All' ? 'All Animals' : opt}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by status"
+                  value={status}
+                  onChange={e => setStatus(e.target.value)}
+                  className="min-h-[44px] rounded-xl border border-emerald-950/15 bg-cream/60 px-3 text-sm font-medium text-ink focus:bg-white md:col-span-3"
+                >
+                  {['All', 'Active', 'In Progress', 'Resolved'].map(opt => (
+                    <option key={opt} value={opt}>
+                      {opt === 'All' ? 'All Statuses' : opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted">
+                <span>
+                  Showing <strong className="text-ink">{filtered.length}</strong> of {reports.length} reports
+                </span>
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="cursor-pointer font-semibold text-forest underline-offset-2 hover:underline"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {reportsLoading ? (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {[0, 1, 2].map(n => (
+                  <div key={n} className="h-80 animate-pulse rounded-2xl border border-emerald-950/10 bg-white p-4">
+                    <div className="aspect-[16/10] rounded-xl bg-sage/70" />
+                    <div className="mt-4 h-4 w-2/3 rounded bg-sage/80" />
+                  </div>
+                ))}
+              </div>
+            ) : filtered.length ? (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {filtered.map(r => renderCard(r))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-emerald-950/15 bg-white p-10 text-center">
+                <p className="font-medium text-ink">No matching reports found.</p>
+                <p className="mt-1 text-sm text-muted">Try adjusting your search keywords or clearing filters.</p>
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="mt-4 min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 px-4 text-sm font-semibold text-forest hover:bg-sage/60"
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        ) : page === 'Report Details' ? (
+          /* PUBLIC REPORT DETAILS + COMMENTS */
+          detail ? (
+            <div className="mx-auto max-w-3xl space-y-6">
+              <button
+                type="button"
+                onClick={() => go('Community')}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-2 text-sm font-semibold text-forest hover:bg-sage/60"
+              >
+                <ArrowLeft size={16} aria-hidden="true" />
+                Back to community
+              </button>
+
+              <article className="space-y-5 rounded-3xl border border-emerald-950/10 bg-white p-5 shadow-sm sm:p-7">
+                <Photo path={detail.photo_path} detail />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${categoryBadgeClass(
+                      detail.category
+                    )}`}
+                  >
+                    {detail.category}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${statusBadgeClass(
+                      detail.status
+                    )}`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass(detail.status)}`} aria-hidden="true" />
+                    {detail.status}
+                  </span>
+                  <span className="rounded-full bg-sage/80 px-3 py-1 text-xs font-semibold text-ink">
+                    {detail.animal}
+                  </span>
+                  <span className="rounded-full bg-cream px-3 py-1 text-xs font-medium text-muted">
+                    {detail.condition}
+                  </span>
+                </div>
+
+                <div>
+                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
+                    {detail.title}
+                  </h1>
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                      <MapPin size={16} className="text-forest" aria-hidden="true" />
+                      {detail.location}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <time>{formatDate(detail.created_at)}</time>
+                  </p>
+                </div>
+
+                {detail.contact_info && (
+                  <div className="rounded-2xl border border-emerald-950/10 bg-cream/80 px-4 py-3 text-sm">
+                    <span className="font-semibold text-ink">Contact: </span>
+                    {contactHref(detail.contact_info) ? (
+                      <a
+                        href={contactHref(detail.contact_info)}
+                        className="font-semibold text-forest underline underline-offset-2"
+                      >
+                        {detail.contact_info}
+                      </a>
+                    ) : (
+                      <span className="text-ink">{detail.contact_info}</span>
+                    )}
+                  </div>
+                )}
+
+                <p className="whitespace-pre-wrap break-words text-base leading-relaxed text-ink/90">
+                  {detail.description}
+                </p>
+
+                {user && detail.owner_id === user.id && (
+                  <div className="flex flex-wrap gap-2 border-t border-emerald-950/10 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(detail)}
+                      className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-4 text-sm font-semibold text-forest hover:bg-sage/60"
+                    >
+                      Edit report / status
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeReport(detail)}
+                      className="min-h-[44px] cursor-pointer rounded-xl border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      Delete report
+                    </button>
+                  </div>
+                )}
+              </article>
+
+              {/* Community Comments */}
+              <section className="space-y-5 rounded-3xl border border-emerald-950/10 bg-white p-5 shadow-sm sm:p-7">
+                <h2 className="flex items-center gap-2 font-display text-xl font-bold text-ink">
+                  <MessageCircle size={20} className="text-forest" aria-hidden="true" />
+                  Community updates ({comments.length})
+                </h2>
+
+                {comments.length ? (
+                  <div className="divide-y divide-emerald-950/10">
+                    {comments.map(c => {
+                      const isOwner = Boolean(user && c.owner_id === user.id);
+                      return (
+                        <div key={c.id} className="py-4 first:pt-0">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <strong className="text-sm font-bold text-ink">
+                                {isOwner ? 'You' : 'Community member'}
+                              </strong>
+                              <time className="ml-2 text-xs text-muted">{formatDate(c.created_at)}</time>
+                            </div>
+                            {isOwner && (
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  aria-label="Comment options"
+                                  aria-expanded={commentMenu === c.id}
+                                  onClick={() => setCommentMenu(commentMenu === c.id ? '' : c.id)}
+                                  className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg text-muted hover:bg-sage/70 hover:text-forest"
+                                >
+                                  <MoreVertical size={18} aria-hidden="true" />
+                                </button>
+                                {commentMenu === c.id && (
+                                  <div className="absolute right-0 top-10 z-20 min-w-[130px] rounded-xl border border-emerald-950/10 bg-white p-1.5 shadow-lg">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingComment(c.id);
+                                        setCommentEditText(c.body);
+                                        setCommentMenu('');
+                                      }}
+                                      className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-medium text-ink hover:bg-sage/60"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        run(async () => {
+                                          if (!user) return;
+                                          const {error} = await db
+                                            .from('comments')
+                                            .delete()
+                                            .eq('id', c.id)
+                                            .eq('owner_id', user.id);
+                                          if (error) throw error;
+                                          setComments(old => old.filter(x => x.id !== c.id));
+                                          setCommentMenu('');
+                                        })
+                                      }
+                                      className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50"
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {editingComment === c.id ? (
+                            <form onSubmit={e => saveCommentEdit(e, c.id)} className="mt-3 space-y-2.5">
+                              <textarea
+                                required
+                                maxLength={1000}
+                                rows={3}
+                                value={commentEditText}
+                                onChange={e => setCommentEditText(e.target.value)}
+                                className="w-full rounded-xl border border-emerald-950/20 bg-cream/50 p-3 text-sm text-ink focus:bg-white"
+                              />
+                              <div className="flex gap-2">
+                                <button
+                                  type="submit"
+                                  disabled={busy}
+                                  className="min-h-[40px] cursor-pointer rounded-xl bg-forest px-4 text-sm font-semibold text-white hover:bg-forest-dark disabled:opacity-50"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingComment('');
+                                    setCommentEditText('');
+                                  }}
+                                  className="min-h-[40px] cursor-pointer rounded-xl border border-emerald-950/15 px-4 text-sm font-semibold text-muted hover:bg-sage/50"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </form>
+                          ) : (
+                            <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink/90">
+                              {c.body}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted">No community updates yet.</p>
+                )}
+
+                {user ? (
+                  <form onSubmit={postComment} className="space-y-3 border-t border-emerald-950/10 pt-4">
+                    <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                      <span>Share a sighting or update</span>
+                      <textarea
+                        required
+                        maxLength={1000}
+                        rows={3}
+                        placeholder="Add helpful location or status updates..."
+                        value={comment}
+                        onChange={e => setComment(e.target.value)}
+                        className="w-full rounded-xl border border-emerald-950/20 bg-cream/50 p-3 text-sm font-normal text-ink placeholder:text-muted focus:bg-white"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="min-h-[44px] cursor-pointer rounded-xl bg-forest px-5 text-sm font-semibold text-white transition-colors hover:bg-forest-dark disabled:opacity-50"
+                    >
+                      Post comment
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-emerald-950/10 bg-cream/80 p-4 sm:flex-row sm:items-center">
+                    <p className="text-sm text-muted">Have a sighting or update? Sign in to leave a comment.</p>
+                    <button
+                      type="button"
+                      onClick={() => go('Login')}
+                      className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white hover:bg-forest-dark"
+                    >
+                      <LogIn size={16} aria-hidden="true" />
+                      Sign in
+                    </button>
+                  </div>
+                )}
+              </section>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-emerald-950/10 bg-white p-10 text-center">
+              <p className="text-sm text-muted">Report unavailable.</p>
+              <button
+                type="button"
+                onClick={() => go('Community')}
+                className="mt-4 min-h-[44px] cursor-pointer rounded-xl bg-forest px-4 text-sm font-semibold text-white"
+              >
+                Back to community
+              </button>
+            </div>
+          )
+        ) : page === 'Login' || page === 'Register' ? (
+          /* AUTH */
+          <section className="mx-auto max-w-md rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm sm:p-8">
+            <div className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-sage text-forest">
+              <PawPrint size={26} aria-hidden="true" />
+            </div>
+            <h1 className="font-display text-2xl font-extrabold text-ink">
+              {page === 'Login' ? 'Welcome back' : 'Join PawSafe'}
+            </h1>
+            <p className="mt-1 text-sm text-muted">Connect with your community to report and protect local animals.</p>
+
+            <form onSubmit={handleAuth} className="mt-6 space-y-4">
+              {page === 'Register' && (
+                <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                  <span>Display name</span>
+                  <input
+                    required
+                    maxLength={60}
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                  />
+                </label>
+              )}
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Email</span>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                />
+              </label>
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Password</span>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[48px] w-full cursor-pointer rounded-xl bg-forest text-sm font-semibold text-white transition-colors hover:bg-forest-dark disabled:opacity-50"
+              >
+                {busy ? 'Please wait…' : page === 'Login' ? 'Sign in' : 'Create account'}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={() => go(page === 'Login' ? 'Register' : 'Login')}
+              className="mt-5 block w-full min-h-[44px] cursor-pointer rounded-xl text-center text-sm font-semibold text-forest hover:bg-sage/50"
+            >
+              {page === 'Login' ? 'New here? Create an account' : 'Already registered? Sign in'}
+            </button>
+          </section>
+        ) : !ready ? (
+          <p className="py-12 text-center text-sm text-muted">Loading…</p>
+        ) : !user ? (
+          renderAuthGate(
+            'Sign in to continue',
+            'Browsing reports is open to everyone. Sign in to submit reports, manage your posts, or receive notifications.'
+          )
+        ) : page === 'Create Report' ? (
+          /* CREATE / EDIT REPORT */
+          <section className="mx-auto max-w-2xl space-y-5">
+            <div>
+              <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink">
+                {editing ? 'Edit report' : 'Create a report'}
+              </h1>
+              <p className="mt-1 text-sm text-muted">
+                Share accurate details. Do not include exact private home addresses.
+              </p>
+            </div>
+
+            <form
+              onSubmit={saveReport}
+              className="space-y-5 rounded-3xl border border-emerald-950/10 bg-white p-5 shadow-sm sm:p-7"
+            >
+              <div className="space-y-2">
+                <span className="block text-sm font-semibold text-ink">Report category</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {['Stray', 'Lost', 'Found'].map(k => (
+                    <button
+                      type="button"
+                      key={k}
+                      onClick={() => setForm({...form, category: k})}
+                      className={`min-h-[44px] cursor-pointer rounded-xl border text-sm font-semibold transition-colors ${
+                        form.category === k
+                          ? 'border-forest bg-forest text-white shadow-sm'
+                          : 'border-emerald-950/15 bg-white text-forest hover:bg-sage/60'
+                      }`}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                  <span>Animal type</span>
+                  <input
+                    required
+                    maxLength={50}
+                    placeholder="e.g. Dog, Cat, Rabbit"
+                    value={form.animal}
+                    onChange={e => setForm({...form, animal: e.target.value})}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                  <span>Observed condition</span>
+                  <input
+                    required
+                    maxLength={100}
+                    placeholder="e.g. Appears healthy, needs assistance"
+                    value={form.condition}
+                    onChange={e => setForm({...form, condition: e.target.value})}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Report title</span>
+                <input
+                  required
+                  maxLength={100}
+                  placeholder="e.g. Friendly brown dog near Roxas Avenue"
+                  value={form.title}
+                  onChange={e => setForm({...form, title: e.target.value})}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                />
+              </label>
+
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Last seen location / barangay</span>
+                <input
+                  required
+                  maxLength={150}
+                  placeholder="e.g. Brgy. Matina Crossing, Davao City"
+                  value={form.location}
+                  onChange={e => setForm({...form, location: e.target.value})}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                />
+              </label>
+
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Contact info (optional)</span>
+                <input
+                  type="text"
+                  maxLength={254}
+                  autoComplete="off"
+                  placeholder="Phone number or email"
+                  value={form.contact_info}
+                  onChange={e => setForm({...form, contact_info: e.target.value})}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                />
+                <span className="block text-xs font-normal text-muted">
+                  Visible to people viewing this report.
+                </span>
+              </label>
+
+              <div className="space-y-2">
+                <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                  <span>Animal photo (optional)</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={e => setFile(e.target.files?.[0] || null)}
+                    className="block w-full cursor-pointer rounded-xl border border-emerald-950/20 bg-cream/50 p-2 text-sm font-normal text-ink file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-forest file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white"
+                  />
+                  <span className="block text-xs font-normal text-muted">JPG, PNG or WebP, maximum 5 MB.</span>
+                </label>
+                {previewUrl && (
+                  <img
+                    src={previewUrl}
+                    alt="Selected animal preview"
+                    className="aspect-[16/10] max-h-56 w-full rounded-2xl border border-emerald-950/10 object-cover"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                  <span>Description</span>
+                  <textarea
+                    required
+                    maxLength={2000}
+                    rows={5}
+                    placeholder="Describe markings, collar, behavior, or helpful context..."
+                    value={form.description}
+                    onChange={e => setForm({...form, description: e.target.value})}
+                    className="w-full rounded-xl border border-emerald-950/20 bg-cream/50 p-3.5 text-sm font-normal focus:bg-white"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  disabled={busy || aiWait > 0 || !form.title.trim()}
+                  onClick={handleAssist}
+                  className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-forest/30 bg-sage/60 px-4 text-sm font-semibold text-forest transition-colors hover:bg-sage disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Sparkles size={17} aria-hidden="true" />
+                  {aiWait > 0 ? `AI Assist (${aiWait}s)` : 'AI Assist — generate description'}
+                </button>
+                <p className="text-xs text-muted">
+                  AI drafts from the fields entered above. Review and edit before publishing.
+                </p>
+              </div>
+
+              {editing && (
+                <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                  <span>Report status</span>
+                  <select
+                    value={form.status}
+                    onChange={e => setForm({...form, status: e.target.value})}
+                    className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                  >
+                    {['Active', 'In Progress', 'Resolved'].map(k => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[48px] w-full cursor-pointer rounded-xl bg-forest text-sm font-semibold text-white shadow-sm transition-colors hover:bg-forest-dark disabled:opacity-50"
+              >
+                {busy ? 'Please wait…' : editing ? 'Save changes' : 'Publish report'}
+              </button>
+            </form>
+          </section>
+        ) : page === 'My Reports' ? (
+          /* MY REPORTS */
+          <div className="space-y-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div>
+                <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink">My Reports</h1>
+                <p className="mt-1 text-sm text-muted">Manage your reports and update confirmed outcomes.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => startCreate()}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm hover:bg-forest-dark"
+              >
+                <Plus size={18} aria-hidden="true" />
+                New report
+              </button>
+            </div>
+
+            {mine.length ? (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {mine.map(r => renderCard(r, true))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-emerald-950/15 bg-white p-10 text-center">
+                <p className="text-sm text-muted">You have not posted any reports yet.</p>
+              </div>
+            )}
+          </div>
+        ) : page === 'Notifications' ? (
+          /* NOTIFICATIONS */
+          <section className="mx-auto max-w-2xl space-y-5">
+            <div>
+              <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink">Notifications</h1>
+              <p className="mt-1 text-sm text-muted">Updates on your animal reports.</p>
+            </div>
+            <div className="divide-y divide-emerald-950/10 overflow-hidden rounded-3xl border border-emerald-950/10 bg-white shadow-sm">
+              {notices.length ? (
+                notices.map(n => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() =>
+                      run(async () => {
+                        const {error} = await db.from('notifications').update({read: true}).eq('id', n.id);
+                        if (error) throw error;
+                        setNotices(old => old.map(x => (x.id === n.id ? {...x, read: true} : x)));
+                        openReport(n.report_id);
+                      })
+                    }
+                    className={`flex w-full min-h-[64px] cursor-pointer items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-sage/40 ${
+                      !n.read ? 'bg-sage/60' : 'bg-white'
+                    }`}
+                  >
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-forest shadow-sm">
+                      <Bell size={18} aria-hidden="true" />
+                    </span>
+                    <span className="flex-1">
+                      <span className="block text-sm font-semibold text-ink">{n.message}</span>
+                      <time className="mt-0.5 block text-xs text-muted">{formatDate(n.created_at)}</time>
+                    </span>
+                    <ArrowRight size={16} className="shrink-0 text-forest" aria-hidden="true" />
+                  </button>
+                ))
+              ) : (
+                <p className="p-8 text-center text-sm text-muted">No notifications yet.</p>
+              )}
+            </div>
+          </section>
+        ) : (
+          /* PROFILE */
+          <section className="mx-auto max-w-md space-y-5">
+            <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink">My Profile</h1>
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                void run(async () => {
+                  const {error} = await db.auth.updateUser({data: {display_name: name}});
+                  if (error) throw error;
+                  setMessage('Profile updated.');
+                });
+              }}
+              className="space-y-4 rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm"
+            >
+              <div className="grid h-14 w-14 place-items-center rounded-2xl bg-sage text-forest">
+                <UserCircle size={34} aria-hidden="true" />
+              </div>
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Display name</span>
+                <input
+                  required
+                  maxLength={60}
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/20 bg-cream/50 px-3.5 text-sm font-normal focus:bg-white"
+                />
+              </label>
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>Email</span>
+                <input
+                  disabled
+                  value={user.email || ''}
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-950/10 bg-cream px-3.5 text-sm font-normal text-muted"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[48px] w-full cursor-pointer rounded-xl bg-forest text-sm font-semibold text-white transition-colors hover:bg-forest-dark disabled:opacity-50"
+              >
+                Save profile
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  run(async () => {
+                    const {error} = await db.auth.signOut();
+                    if (error) throw error;
+                    go('Home');
+                  })
+                }
+                className="min-h-[44px] w-full cursor-pointer rounded-xl border border-emerald-950/15 bg-white text-sm font-semibold text-ink transition-colors hover:bg-sage/50"
+              >
+                Sign out
+              </button>
+            </form>
+          </section>
+        )}
+      </main>
+
+      {/* Footer */}
+      <footer className="hidden border-t border-emerald-950/10 bg-white/70 md:block">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-6 py-5 text-xs text-muted">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-forest">
+            <PawPrint size={15} aria-hidden="true" />
+            PawSafe · Community-driven animal reporting
+          </span>
+          <span>Observe safely. Contact qualified animal welfare services when needed.</span>
+        </div>
+      </footer>
+
+      {/* Mobile Bottom Navigation Bar (4 thumb-friendly items) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-950/10 bg-white/95 backdrop-blur-md md:hidden pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-4 gap-1 px-2 py-1.5">
+          {navItems.map(item => {
+            const Icon = item.icon;
+            const active = page === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => (item.id === 'Create Report' ? startCreate() : go(item.id))}
+                className={`flex min-h-[52px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold transition-colors ${
+                  active ? 'bg-sage text-forest' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Icon size={20} aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}
