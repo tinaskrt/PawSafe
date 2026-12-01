@@ -11,6 +11,8 @@ create table public.comments(id uuid primary key default gen_random_uuid(),repor
 create table public.notifications(id uuid primary key default gen_random_uuid(),recipient uuid not null references auth.users on delete cascade,report_id uuid not null references public.reports on delete cascade,message text not null,read boolean not null default false,created_at timestamptz not null default now());
 create index on public.reports(owner_id); create index on public.comments(report_id); create index on public.comments(owner_id); create index on public.notifications(recipient); create index on public.notifications(report_id);
 alter table public.reports enable row level security; alter table public.comments enable row level security; alter table public.notifications enable row level security;
+revoke all on public.reports, public.comments, public.notifications from anon;
+revoke truncate on public.reports, public.comments, public.notifications from authenticated;
 grant select, insert, update, delete on public.reports to authenticated;
 grant select, insert, delete on public.comments to authenticated;
 revoke update on public.comments from authenticated; grant update(body) on public.comments to authenticated;

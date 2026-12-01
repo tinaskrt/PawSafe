@@ -15,7 +15,7 @@ A resident-only community animal reporting application built with Next.js App Ro
 3. In Supabase **Authentication -> Providers -> Email**, keep Email sign-in enabled. Set **Site URL** to `http://localhost:3000` for local testing, or your `https://<app>.vercel.app` URL in production.
 4. Copy `.env.example` to `.env.local` (`Copy-Item .env.example .env.local`):
    - Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (publishable/anon key — never `service_role`).
-   - Set `AI_API_KEY` from **Groq Free Tier** (`AI_BASE_URL=https://api.groq.com/openai/v1/chat/completions`, `AI_MODEL=qwen/qwen3-32b`) or **OpenRouter** (`AI_BASE_URL=https://openrouter.ai/api/v1/chat/completions`, `AI_MODEL=qwen/qwen3.8-27b:free`).
+   - Set `AI_API_KEY` from **Groq Free Tier** (`AI_BASE_URL=https://api.groq.com/openai/v1/chat/completions`, `AI_MODEL=qwen/qwen3.8-27b`) or **OpenRouter** (`AI_BASE_URL=https://openrouter.ai/api/v1/chat/completions`, `AI_MODEL=qwen/qwen3.8-27b:free`).
    - Optionally set `GEMINI_API_KEY` (`GEMINI_MODEL=gemini-2.5-flash-lite`) from Google AI Studio as automatic backup. Manual descriptions work even without AI keys.
 5. Run `npm install`, then `npm run dev`, and open `http://localhost:3000`.
 6. Run `npm run typecheck` and `npm run build` before deploying to Vercel.

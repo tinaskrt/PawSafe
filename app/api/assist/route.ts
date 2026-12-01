@@ -8,6 +8,51 @@ const cooldowns = new Map<string, number>();
 
 const cleanText = (s: string) => s.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').trim();
 
+async function callOpenAICompat(url: string, key: string, model: string, details: string, extra: Record<string, unknown>, maxTokens = 220) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${key}`},
+    body: JSON.stringify({
+      model,
+      messages: [
+        {role: 'system', content: SYSTEM_PROMPT},
+        {role: 'user', content: details},
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.3,
+      ...extra,
+    }),
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) {
+    const errBody = await res.text();
+    console.warn('/api/assist upstream error:', res.status, model, errBody.slice(0, 240));
+    return {ok: false, status: res.status, text: '', errBody};
+  }
+  const result = await res.json();
+  const text = cleanText(String(result.choices?.[0]?.message?.content || ''));
+  return {ok: Boolean(text), status: 200, text, errBody: ''};
+}
+
+async function discoverFallbackModel(chatUrl: string, key: string): Promise<string | null> {
+  try {
+    const modelsUrl = chatUrl.replace(/\/chat\/completions\/?$/, '/models');
+    const res = await fetch(modelsUrl, {
+      headers: {Authorization: `Bearer ${key}`},
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const ids: string[] = (data.data || [])
+      .filter((m: {id?: string; active?: boolean}) => m?.id && m.active !== false)
+      .map((m: {id: string}) => m.id)
+      .filter((id: string) => !/whisper|tts|guard|embed|moderation|orpheus/i.test(id));
+    return ids.find(id => /qwen/i.test(id)) || ids.find(id => /llama.*70b|llama.*8b/i.test(id)) || ids[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const token = req.headers.get('authorization')?.replace(/^Bearer /, '');
@@ -34,8 +79,8 @@ export async function POST(req: Request) {
     if (!payload.title) return Response.json({error: 'Enter a report title first.'}, {status: 400});
     const details = JSON.stringify(payload);
 
-    const aiKey = process.env.AI_API_KEY;
-    const geminiKey = process.env.GEMINI_API_KEY;
+    const aiKey = process.env.AI_API_KEY?.trim();
+    const geminiKey = process.env.GEMINI_API_KEY?.trim();
     if (!aiKey && !geminiKey) {
       return Response.json({error: 'AI is not configured. You can write your report manually.'}, {status: 503});
     }
@@ -43,34 +88,33 @@ export async function POST(req: Request) {
     if (aiKey) {
       try {
         const aiUrl = process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1/chat/completions';
-        const aiModel = process.env.AI_MODEL || 'qwen/qwen3-32b';
+        const aiModel = process.env.AI_MODEL || 'qwen/qwen3.8-27b';
         const isGroqQwen = aiUrl.includes('groq.com') && aiModel.toLowerCase().includes('qwen');
-        const res = await fetch(aiUrl, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json', Authorization: `Bearer ${aiKey}`},
-          body: JSON.stringify({
-            model: aiModel,
-            messages: [
-              {role: 'system', content: SYSTEM_PROMPT},
-              {role: 'user', content: details},
-            ],
-            max_tokens: 180,
-            temperature: 0.3,
-            ...(isGroqQwen ? {reasoning_effort: 'none'} : {}),
-          }),
-          signal: AbortSignal.timeout(9000),
-        });
-        if (res.ok) {
-          const result = await res.json();
-          const text = cleanText(String(result.choices?.[0]?.message?.content || ''));
-          if (text) {
-            if (cooldowns.size > 500) cooldowns.clear();
-            cooldowns.set(data.user.id, Date.now() + 15000);
-            return Response.json({text: text.slice(0, 2000)});
+
+        let attempt = await callOpenAICompat(aiUrl, aiKey, aiModel, details, isGroqQwen ? {reasoning_effort: 'none'} : {});
+
+        if (!attempt.ok && 'errBody' in attempt) {
+          if (/reasoning_effort/i.test(attempt.errBody)) {
+            attempt = await callOpenAICompat(aiUrl, aiKey, aiModel, details, {}, 600);
+          } else if (/model|decommission|not_found|does not exist/i.test(attempt.errBody)) {
+            const altModel = await discoverFallbackModel(aiUrl, aiKey);
+            if (altModel && altModel !== aiModel) {
+              const altGroqQwen = aiUrl.includes('groq.com') && altModel.toLowerCase().includes('qwen');
+              attempt = await callOpenAICompat(aiUrl, aiKey, altModel, details, altGroqQwen ? {reasoning_effort: 'none'} : {}, 500);
+              if (!attempt.ok && 'errBody' in attempt && /reasoning_effort/i.test(attempt.errBody)) {
+                attempt = await callOpenAICompat(aiUrl, aiKey, altModel, details, {}, 600);
+              }
+            }
           }
         }
-      } catch {
-        // Fall through to Gemini backup if configured
+
+        if (attempt.ok && attempt.text) {
+          if (cooldowns.size > 500) cooldowns.clear();
+          cooldowns.set(data.user.id, Date.now() + 15000);
+          return Response.json({text: attempt.text.slice(0, 2000)});
+        }
+      } catch (err) {
+        console.warn('/api/assist primary exception:', err instanceof Error ? err.message : String(err));
       }
     }
 
