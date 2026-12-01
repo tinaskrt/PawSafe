@@ -4,14 +4,19 @@ import {useEffect, useState} from 'react';
 import type {FormEvent} from 'react';
 import type {User} from '@supabase/supabase-js';
 import {
+  AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bell,
+  CheckCircle2,
   Compass,
   FolderHeart,
   Heart,
   Home,
+  Info,
   LogIn,
+  LogOut,
   MapPin,
   MessageCircle,
   MoreVertical,
@@ -19,8 +24,11 @@ import {
   Plus,
   PlusCircle,
   Search,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   UserCircle,
+  Users,
   X,
 } from 'lucide-react';
 import {db, configured} from '../lib/db';
@@ -54,6 +62,20 @@ type Notice = {
   read: boolean;
   created_at: string;
 };
+
+type ToastItem = {
+  id: number;
+  kind: 'success' | 'error' | 'info';
+  text: string;
+};
+
+type ModalState =
+  | {type: 'delete-report'; report: Report}
+  | {type: 'delete-comment'; comment: Comment}
+  | {type: 'sign-out'}
+  | {type: 'auth-required'; reason: string}
+  | {type: 'photo-zoom'; url: string; title: string}
+  | null;
 
 const blank = {
   category: 'Stray',
@@ -94,7 +116,15 @@ const statusDotClass = (st: string) => {
   return 'bg-emerald-600';
 };
 
-function Photo({path, detail = false}: {path: string | null; detail?: boolean}) {
+function Photo({
+  path,
+  detail = false,
+  onZoom,
+}: {
+  path: string | null;
+  detail?: boolean;
+  onZoom?: (url: string) => void;
+}) {
   const [url, setUrl] = useState('');
 
   useEffect(() => {
@@ -118,6 +148,21 @@ function Photo({path, detail = false}: {path: string | null; detail?: boolean}) 
     : 'aspect-[16/10] w-full overflow-hidden bg-sage/70';
 
   if (url) {
+    if (detail && onZoom) {
+      return (
+        <button
+          type="button"
+          onClick={() => onZoom(url)}
+          aria-label="View full-size animal photo"
+          className={`${frameClass} group relative block cursor-zoom-in text-left`}
+        >
+          <img src={url} alt="Reported animal" className="h-full w-full object-cover" />
+          <span className="absolute bottom-3 right-3 rounded-full bg-ink/75 px-3 py-1 text-xs font-semibold text-white opacity-90 backdrop-blur-sm transition-opacity group-hover:opacity-100">
+            Tap to zoom
+          </span>
+        </button>
+      );
+    }
     return (
       <div className={frameClass}>
         <img
@@ -159,7 +204,6 @@ export default function Page() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [comment, setComment] = useState('');
-  const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [commentMenu, setCommentMenu] = useState('');
@@ -167,6 +211,25 @@ export default function Page() {
   const [commentEditText, setCommentEditText] = useState('');
   const [aiWait, setAiWait] = useState(0);
   const [lastAi, setLastAi] = useState('');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [modal, setModal] = useState<ModalState>(null);
+
+  const notify = (text: string, kind: 'success' | 'error' | 'info' = 'info') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts(old => [...old.slice(-2), {id, kind, text}]);
+    setTimeout(() => {
+      setToasts(old => old.filter(t => t.id !== id));
+    }, 4500);
+  };
+
+  useEffect(() => {
+    if (!modal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModal(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modal]);
 
   useEffect(() => {
     if (aiWait <= 0) return;
@@ -185,7 +248,6 @@ export default function Page() {
   }, [file]);
 
   const go = (nextPage: string) => {
-    setMessage('');
     setPage(nextPage);
     if (typeof window !== 'undefined') window.scrollTo({top: 0, behavior: 'smooth'});
   };
@@ -210,7 +272,7 @@ export default function Page() {
     if (!configured) return;
     const {data, error} = await db.from('reports').select('*').order('created_at', {ascending: false});
     setReportsLoading(false);
-    if (error) setMessage(error.message);
+    if (error) notify(error.message, 'error');
     else setReports(data || []);
 
     if (activeUser) {
@@ -245,15 +307,13 @@ export default function Page() {
       .order('created_at')
       .then(({data, error}) => {
         setComments(data || []);
-        if (error) setMessage(error.message);
+        if (error) notify(error.message, 'error');
       });
   }, [selected, user?.id, page]);
 
   const detail = reports.find(r => r.id === selected);
   const mine = reports.filter(r => r.owner_id === user?.id);
   const unreadCount = notices.filter(n => !n.read).length;
-  const activeCount = reports.filter(r => r.status !== 'Resolved').length;
-  const resolvedCount = reports.filter(r => r.status === 'Resolved').length;
 
   const openReport = (id: string) => {
     setSelected(id);
@@ -264,11 +324,23 @@ export default function Page() {
   };
 
   const startCreate = (kind = 'Stray') => {
+    if (!user) {
+      setModal({type: 'auth-required', reason: 'Sign in to submit an animal report to the community feed.'});
+      return;
+    }
     setEditing(null);
     setForm({...blank, category: kind});
     setFile(null);
     setLastAi('');
-    go(user ? 'Create Report' : 'Login');
+    go('Create Report');
+  };
+
+  const openMyReports = () => {
+    if (!user) {
+      setModal({type: 'auth-required', reason: 'Sign in to view and manage the reports you have submitted.'});
+      return;
+    }
+    go('My Reports');
   };
 
   const startEdit = (r: Report) => {
@@ -290,11 +362,10 @@ export default function Page() {
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
-    setMessage('');
     try {
       await fn();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e));
+      notify(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setBusy(false);
     }
@@ -304,15 +375,16 @@ export default function Page() {
     e.preventDefault();
     await run(async () => {
       if (!configured) throw Error('Configure Supabase in .env.local first.');
-      const result =
-        page === 'Register'
-          ? await db.auth.signUp({email, password, options: {data: {display_name: name}}})
-          : await db.auth.signInWithPassword({email, password});
+      const isRegister = page === 'Register';
+      const result = isRegister
+        ? await db.auth.signUp({email, password, options: {data: {display_name: name}}})
+        : await db.auth.signInWithPassword({email, password});
       if (result.error) throw result.error;
       if (result.data.session) {
+        notify(isRegister ? 'Account created. Welcome to PawSafe!' : 'Signed in successfully.', 'success');
         go('Home');
       } else {
-        setMessage('Check your email to confirm your account, then sign in.');
+        notify('Check your email to confirm your account, then sign in.', 'info');
       }
     });
   }
@@ -356,6 +428,7 @@ export default function Page() {
         await db.storage.from('report-photos').remove([editing.photo_path]);
       }
       await refresh(user);
+      notify(editing ? 'Report changes saved.' : 'Report published to Community!', 'success');
       go('My Reports');
     });
   }
@@ -370,7 +443,7 @@ export default function Page() {
     };
     const key = JSON.stringify(payload);
     if (key === lastAi && form.description.trim()) {
-      setMessage('Update report details above before generating a new AI draft.');
+      notify('Update report details above before generating a new AI draft.', 'info');
       return;
     }
     await run(async () => {
@@ -388,16 +461,18 @@ export default function Page() {
       setForm(f => ({...f, description: result.text}));
       setLastAi(key);
       setAiWait(20);
+      notify('AI description generated. Review before publishing.', 'success');
     });
   }
 
-  async function removeReport(r: Report) {
-    if (!confirm('Delete this report and its comments?')) return;
+  async function executeDeleteReport(r: Report) {
+    setModal(null);
     await run(async () => {
       const {error} = await db.from('reports').delete().eq('id', r.id);
       if (error) throw error;
       if (r.photo_path) await db.storage.from('report-photos').remove([r.photo_path]);
       await refresh(user);
+      notify('Report deleted.', 'success');
       go('My Reports');
     });
   }
@@ -415,6 +490,7 @@ export default function Page() {
       setComment('');
       const result = await db.from('comments').select('*').eq('report_id', selected).order('created_at');
       setComments(result.data || []);
+      notify('Update posted.', 'success');
     });
   }
 
@@ -433,6 +509,28 @@ export default function Page() {
       setComments(old => old.map(item => (item.id === id ? {...item, body: commentEditText.trim()} : item)));
       setEditingComment('');
       setCommentEditText('');
+      notify('Comment updated.', 'success');
+    });
+  }
+
+  async function executeDeleteComment(c: Comment) {
+    setModal(null);
+    if (!user) return;
+    await run(async () => {
+      const {error} = await db.from('comments').delete().eq('id', c.id).eq('owner_id', user.id);
+      if (error) throw error;
+      setComments(old => old.filter(x => x.id !== c.id));
+      notify('Comment deleted.', 'success');
+    });
+  }
+
+  async function executeSignOut() {
+    setModal(null);
+    await run(async () => {
+      const {error} = await db.auth.signOut();
+      if (error) throw error;
+      notify('Signed out.', 'info');
+      go('Home');
     });
   }
 
@@ -461,7 +559,7 @@ export default function Page() {
   const renderCard = (r: Report, own = false) => (
     <article
       key={r.id}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-emerald-950/10 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-forest/30 hover:shadow-md motion-reduce:transition-none"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-emerald-950/10 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-forest/35 hover:shadow-lg motion-reduce:transition-none"
     >
       <button
         type="button"
@@ -491,7 +589,7 @@ export default function Page() {
 
       <div className="flex flex-1 flex-col gap-2.5 p-4 sm:p-5">
         <div className="flex items-center gap-2 text-xs font-medium text-muted">
-          <span className="rounded-md bg-sage/80 px-2 py-0.5 text-ink">{r.animal}</span>
+          <span className="rounded-md bg-sage/80 px-2 py-0.5 font-semibold text-ink">{r.animal}</span>
           <span className="truncate">{r.condition}</span>
         </div>
 
@@ -527,7 +625,7 @@ export default function Page() {
             </button>
             <button
               type="button"
-              onClick={() => removeReport(r)}
+              onClick={() => setModal({type: 'delete-report', report: r})}
               className="min-h-[44px] cursor-pointer rounded-xl border border-red-200 bg-white px-3 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50"
             >
               Delete
@@ -538,39 +636,19 @@ export default function Page() {
     </article>
   );
 
-  const renderAuthGate = (title: string, subtitle: string) => (
-    <section className="mx-auto max-w-md rounded-2xl border border-emerald-950/10 bg-white p-6 text-center shadow-sm sm:p-8">
-      <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-sage text-forest">
-        <PawPrint size={28} aria-hidden="true" />
-      </div>
-      <h1 className="font-display text-2xl font-bold text-ink">{title}</h1>
-      <p className="mt-2 text-sm text-muted">{subtitle}</p>
-      <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
-        <button
-          type="button"
-          onClick={() => go('Login')}
-          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white transition-colors hover:bg-forest-dark"
-        >
-          <LogIn size={16} aria-hidden="true" />
-          Sign in
-        </button>
-        <button
-          type="button"
-          onClick={() => go('Register')}
-          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-emerald-950/15 bg-white px-5 text-sm font-semibold text-forest transition-colors hover:bg-sage/60"
-        >
-          Create account
-        </button>
-      </div>
-    </section>
-  );
-
   const navItems = [
     {id: 'Home', label: 'Home', icon: Home},
     {id: 'Community', label: 'Community', icon: Compass},
     {id: 'Create Report', label: 'Report', icon: PlusCircle},
     {id: 'My Reports', label: 'My Reports', icon: FolderHeart},
+    {id: 'About', label: 'About', icon: Info},
   ];
+
+  const handleNav = (id: string) => {
+    if (id === 'Create Report') startCreate();
+    else if (id === 'My Reports') openMyReports();
+    else go(id);
+  };
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -599,12 +677,12 @@ export default function Page() {
                   key={item.id}
                   type="button"
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => (item.id === 'Create Report' ? startCreate() : go(item.id))}
-                  className={`min-h-[44px] cursor-pointer rounded-xl px-4 text-sm font-semibold transition-colors ${
+                  onClick={() => handleNav(item.id)}
+                  className={`min-h-[44px] cursor-pointer rounded-xl px-3.5 text-sm font-semibold transition-colors ${
                     active ? 'bg-sage text-forest' : 'text-muted hover:bg-sage/50 hover:text-ink'
                   }`}
                 >
-                  {item.id === 'Create Report' ? 'Create Report' : item.label}
+                  {item.id === 'Create Report' ? 'Create Report' : item.id === 'About' ? 'About Us' : item.label}
                 </button>
               );
             })}
@@ -667,39 +745,23 @@ export default function Page() {
           </div>
         )}
 
-        {message && (
-          <div
-            role="status"
-            className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950"
-          >
-            <span>{message}</span>
-            <button
-              type="button"
-              aria-label="Dismiss message"
-              onClick={() => setMessage('')}
-              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-amber-900 hover:bg-amber-200/60"
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-
         {/* HOME */}
         {page === 'Home' ? (
-          <div className="space-y-10 sm:space-y-12">
+          <div className="space-y-10 sm:space-y-14">
             <section className="hero-bg relative overflow-hidden rounded-3xl border border-emerald-950/10 p-6 shadow-sm sm:p-10 lg:p-14">
               <div className="max-w-lg">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-bold uppercase tracking-wider text-forest shadow-sm backdrop-blur-sm">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-forest shadow-sm backdrop-blur-sm">
                   <PawPrint size={13} aria-hidden="true" />
-                  A safer community for every paw
+                  Davao City Community Network
                 </span>
-                <h1 className="mt-4 font-display text-3xl font-extrabold leading-[1.12] tracking-tight text-ink sm:text-5xl">
+                <h1 className="mt-4 font-display text-3xl font-extrabold leading-[1.1] tracking-tight text-ink sm:text-5xl">
                   Together, we bring paws home.
                 </h1>
-                <p className="mt-4 max-w-md text-base leading-relaxed text-ink/80">
-                  Report stray animals, track lost and found pets, and share sightings across your community.
+                <p className="mt-4 max-w-md text-base leading-relaxed text-ink/85">
+                  Report stray animals, track lost and found pets, and share helpful sightings with neighbors across
+                  your community.
                 </p>
-                <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                <div className="mt-7 flex flex-col gap-3 sm:flex-row">
                   <button
                     type="button"
                     onClick={() => startCreate()}
@@ -718,25 +780,6 @@ export default function Page() {
                   </button>
                 </div>
               </div>
-            </section>
-
-            {/* Live Community Stats */}
-            <section aria-label="Community summary" className="grid grid-cols-3 gap-3 sm:gap-5">
-              {[
-                {label: 'Total Reports', value: reports.length, tone: 'text-ink'},
-                {label: 'Active Cases', value: activeCount, tone: 'text-forest'},
-                {label: 'Reunited / Resolved', value: resolvedCount, tone: 'text-emerald-700'},
-              ].map(stat => (
-                <div
-                  key={stat.label}
-                  className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-center shadow-sm sm:p-5"
-                >
-                  <div className={`font-display text-2xl font-extrabold sm:text-3xl ${stat.tone}`}>
-                    {reportsLoading ? '—' : stat.value}
-                  </div>
-                  <div className="mt-1 text-xs font-semibold text-muted sm:text-sm">{stat.label}</div>
-                </div>
-              ))}
             </section>
 
             {/* Quick Actions */}
@@ -789,7 +832,7 @@ export default function Page() {
               </div>
             </section>
 
-            {/* Public Recent Reports (visible to guests & signed-in users) */}
+            {/* Public Recent Reports */}
             <section>
               <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
@@ -801,7 +844,7 @@ export default function Page() {
                   onClick={() => go('Community')}
                   className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-forest hover:bg-sage/60"
                 >
-                  View all ({reports.length})
+                  View all
                   <ArrowRight size={16} aria-hidden="true" />
                 </button>
               </div>
@@ -850,7 +893,6 @@ export default function Page() {
               </button>
             </div>
 
-            {/* Filter Bar */}
             <div className="space-y-3 rounded-2xl border border-emerald-950/10 bg-white p-4 shadow-sm">
               <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
                 {['All', 'Stray', 'Lost', 'Found'].map(cat => (
@@ -859,9 +901,7 @@ export default function Page() {
                     type="button"
                     onClick={() => setCategory(cat)}
                     className={`min-h-[40px] cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors ${
-                      category === cat
-                        ? 'bg-forest text-white shadow-sm'
-                        : 'bg-sage/60 text-ink hover:bg-sage'
+                      category === cat ? 'bg-forest text-white shadow-sm' : 'bg-sage/60 text-ink hover:bg-sage'
                     }`}
                   >
                     {cat === 'All' ? 'All posts' : cat}
@@ -958,6 +998,123 @@ export default function Page() {
               </div>
             )}
           </div>
+        ) : page === 'About' ? (
+          /* ABOUT US */
+          <div className="mx-auto max-w-4xl space-y-8">
+            <section className="rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm sm:p-10">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-sage px-3 py-1 text-xs font-bold uppercase tracking-wider text-forest">
+                <PawPrint size={13} aria-hidden="true" />
+                About PawSafe
+              </span>
+              <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
+                One organized community space for every stray, lost, and found pet.
+              </h1>
+              <p className="mt-4 text-base leading-relaxed text-muted">
+                PawSafe solves the problem of scattered animal sightings and missing-pet posts across social media.
+                Designed for residents and pet owners in <strong className="text-ink">Davao City</strong>, PawSafe makes
+                it easy to report animals, browse community updates, track recovery status, and coordinate help safely.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => go('Community')}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white hover:bg-forest-dark"
+                >
+                  Explore reports
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startCreate()}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-emerald-950/15 bg-white px-5 text-sm font-semibold text-forest hover:bg-sage/60"
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  Submit a report
+                </button>
+              </div>
+            </section>
+
+            {/* How It Works */}
+            <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {[
+                {
+                  step: '01',
+                  title: 'Report with clarity',
+                  body: 'Post stray, lost, or found sightings with photos, barangay location, and optional AI-assisted descriptions.',
+                  icon: Sparkles,
+                },
+                {
+                  step: '02',
+                  title: 'Engage & track status',
+                  body: 'Neighbors share real-time updates in comments while owners update progress from Active to Resolved.',
+                  icon: MessageCircle,
+                },
+                {
+                  step: '03',
+                  title: 'Observe safely',
+                  body: 'Never approach unfamiliar or injured animals directly. Contact qualified local animal welfare services when needed.',
+                  icon: ShieldCheck,
+                },
+              ].map(card => {
+                const Icon = card.icon;
+                return (
+                  <div
+                    key={card.step}
+                    className="rounded-2xl border border-emerald-950/10 bg-white p-5 shadow-sm sm:p-6"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="grid h-10 w-10 place-items-center rounded-xl bg-sage text-forest">
+                        <Icon size={20} aria-hidden="true" />
+                      </span>
+                      <span className="font-display text-xs font-extrabold tracking-widest text-forest/50">
+                        {card.step}
+                      </span>
+                    </div>
+                    <h2 className="mt-4 font-display text-lg font-bold text-ink">{card.title}</h2>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">{card.body}</p>
+                  </div>
+                );
+              })}
+            </section>
+
+            {/* Safety & Team */}
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <section className="rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm">
+                <h2 className="flex items-center gap-2 font-display text-lg font-bold text-ink">
+                  <ShieldCheck size={20} className="text-forest" aria-hidden="true" />
+                  Community Safety Notice
+                </h2>
+                <ul className="mt-3 space-y-2.5 text-sm leading-relaxed text-muted">
+                  <li>• Reports are community-submitted and not verified by PawSafe.</li>
+                  <li>• PawSafe does not dispatch emergency rescue services.</li>
+                  <li>• Avoid sharing exact private home addresses; use nearby landmarks or barangays.</li>
+                  <li>• Only include contact details you are comfortable sharing with viewers.</li>
+                </ul>
+              </section>
+
+              <section className="rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm">
+                <h2 className="flex items-center gap-2 font-display text-lg font-bold text-ink">
+                  <Users size={20} className="text-forest" aria-hidden="true" />
+                  Project Team
+                </h2>
+                <p className="mt-2 text-sm text-muted">
+                  Developed for <strong className="text-ink">IT 415 — Application Development and Emerging Technologies</strong>{' '}
+                  at <strong className="text-ink">Davao del Norte State College</strong> (Institute of Computing, BSIT
+                  4-A).
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {['Maria Cristina B. Florida', 'Shairen Jane A. Bunto', 'Apple Grace Asna'].map(member => (
+                    <span
+                      key={member}
+                      className="rounded-full border border-emerald-950/10 bg-cream px-3 py-1.5 text-xs font-semibold text-ink"
+                    >
+                      {member}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </div>
         ) : page === 'Report Details' ? (
           /* PUBLIC REPORT DETAILS + COMMENTS */
           detail ? (
@@ -972,7 +1129,11 @@ export default function Page() {
               </button>
 
               <article className="space-y-5 rounded-3xl border border-emerald-950/10 bg-white p-5 shadow-sm sm:p-7">
-                <Photo path={detail.photo_path} detail />
+                <Photo
+                  path={detail.photo_path}
+                  detail
+                  onZoom={url => setModal({type: 'photo-zoom', url, title: detail.title})}
+                />
 
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -1043,7 +1204,7 @@ export default function Page() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeReport(detail)}
+                      onClick={() => setModal({type: 'delete-report', report: detail})}
                       className="min-h-[44px] cursor-pointer rounded-xl border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50"
                     >
                       Delete report
@@ -1098,19 +1259,10 @@ export default function Page() {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        run(async () => {
-                                          if (!user) return;
-                                          const {error} = await db
-                                            .from('comments')
-                                            .delete()
-                                            .eq('id', c.id)
-                                            .eq('owner_id', user.id);
-                                          if (error) throw error;
-                                          setComments(old => old.filter(x => x.id !== c.id));
-                                          setCommentMenu('');
-                                        })
-                                      }
+                                      onClick={() => {
+                                        setCommentMenu('');
+                                        setModal({type: 'delete-comment', comment: c});
+                                      }}
                                       className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50"
                                     >
                                       Delete
@@ -1270,7 +1422,7 @@ export default function Page() {
             <button
               type="button"
               onClick={() => go(page === 'Login' ? 'Register' : 'Login')}
-              className="mt-5 block w-full min-h-[44px] cursor-pointer rounded-xl text-center text-sm font-semibold text-forest hover:bg-sage/50"
+              className="mt-5 block min-h-[44px] w-full cursor-pointer rounded-xl text-center text-sm font-semibold text-forest hover:bg-sage/50"
             >
               {page === 'Login' ? 'New here? Create an account' : 'Already registered? Sign in'}
             </button>
@@ -1278,10 +1430,32 @@ export default function Page() {
         ) : !ready ? (
           <p className="py-12 text-center text-sm text-muted">Loading…</p>
         ) : !user ? (
-          renderAuthGate(
-            'Sign in to continue',
-            'Browsing reports is open to everyone. Sign in to submit reports, manage your posts, or receive notifications.'
-          )
+          <section className="mx-auto max-w-md rounded-2xl border border-emerald-950/10 bg-white p-6 text-center shadow-sm sm:p-8">
+            <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-sage text-forest">
+              <PawPrint size={28} aria-hidden="true" />
+            </div>
+            <h1 className="font-display text-2xl font-bold text-ink">Sign in to continue</h1>
+            <p className="mt-2 text-sm text-muted">
+              Browsing reports is open to everyone. Sign in to submit reports or manage your posts.
+            </p>
+            <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={() => go('Login')}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white hover:bg-forest-dark"
+              >
+                <LogIn size={16} aria-hidden="true" />
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => go('Register')}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-emerald-950/15 bg-white px-5 text-sm font-semibold text-forest hover:bg-sage/60"
+              >
+                Create account
+              </button>
+            </div>
+          </section>
         ) : page === 'Create Report' ? (
           /* CREATE / EDIT REPORT */
           <section className="mx-auto max-w-2xl space-y-5">
@@ -1506,7 +1680,7 @@ export default function Page() {
                         openReport(n.report_id);
                       })
                     }
-                    className={`flex w-full min-h-[64px] cursor-pointer items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-sage/40 ${
+                    className={`flex min-h-[64px] w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-sage/40 ${
                       !n.read ? 'bg-sage/60' : 'bg-white'
                     }`}
                   >
@@ -1535,7 +1709,7 @@ export default function Page() {
                 void run(async () => {
                   const {error} = await db.auth.updateUser({data: {display_name: name}});
                   if (error) throw error;
-                  setMessage('Profile updated.');
+                  notify('Profile updated.', 'success');
                 });
               }}
               className="space-y-4 rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-sm"
@@ -1570,15 +1744,10 @@ export default function Page() {
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  run(async () => {
-                    const {error} = await db.auth.signOut();
-                    if (error) throw error;
-                    go('Home');
-                  })
-                }
-                className="min-h-[44px] w-full cursor-pointer rounded-xl border border-emerald-950/15 bg-white text-sm font-semibold text-ink transition-colors hover:bg-sage/50"
+                onClick={() => setModal({type: 'sign-out'})}
+                className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-950/15 bg-white text-sm font-semibold text-ink transition-colors hover:bg-sage/50"
               >
+                <LogOut size={16} aria-hidden="true" />
                 Sign out
               </button>
             </form>
@@ -1588,21 +1757,30 @@ export default function Page() {
 
       {/* Footer */}
       <footer className="hidden border-t border-emerald-950/10 bg-white/70 md:block">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-6 py-5 text-xs text-muted">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-forest">
-            <PawPrint size={15} aria-hidden="true" />
-            PawSafe · Community-driven animal reporting
-          </span>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-5 text-xs text-muted">
+          <div className="flex items-center gap-4">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-forest">
+              <PawPrint size={15} aria-hidden="true" />
+              PawSafe · Community-driven animal reporting
+            </span>
+            <button
+              type="button"
+              onClick={() => go('About')}
+              className="cursor-pointer font-semibold text-forest hover:underline"
+            >
+              About Us
+            </button>
+          </div>
           <span>Observe safely. Contact qualified animal welfare services when needed.</span>
         </div>
       </footer>
 
-      {/* Mobile Bottom Navigation Bar (4 thumb-friendly items) */}
+      {/* Mobile Bottom Navigation Bar (5 thumb-friendly items) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-950/10 bg-white/95 backdrop-blur-md md:hidden pb-[env(safe-area-inset-bottom)]"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-950/10 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
-        <div className="grid grid-cols-4 gap-1 px-2 py-1.5">
+        <div className="grid grid-cols-5 gap-1 px-1.5 py-1.5">
           {navItems.map(item => {
             const Icon = item.icon;
             const active = page === item.id;
@@ -1611,18 +1789,209 @@ export default function Page() {
                 key={item.id}
                 type="button"
                 aria-current={active ? 'page' : undefined}
-                onClick={() => (item.id === 'Create Report' ? startCreate() : go(item.id))}
+                onClick={() => handleNav(item.id)}
                 className={`flex min-h-[52px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold transition-colors ${
                   active ? 'bg-sage text-forest' : 'text-muted hover:text-ink'
                 }`}
               >
-                <Icon size={20} aria-hidden="true" />
-                <span>{item.label}</span>
+                <Icon size={19} aria-hidden="true" />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
         </div>
       </nav>
+
+      {/* Popup Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-4 bottom-20 z-50 flex flex-col items-end gap-2 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-96"
+        >
+          {toasts.map(t => (
+            <div
+              key={t.id}
+              role="status"
+              className={`animate-toast pointer-events-auto flex w-full items-start gap-3 rounded-2xl border px-4 py-3.5 text-sm font-medium shadow-lg backdrop-blur-md ${
+                t.kind === 'success'
+                  ? 'border-emerald-200 bg-white/95 text-ink'
+                  : t.kind === 'error'
+                    ? 'border-red-200 bg-red-50/95 text-red-950'
+                    : 'border-amber-200 bg-amber-50/95 text-amber-950'
+              }`}
+            >
+              {t.kind === 'success' ? (
+                <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+              ) : t.kind === 'error' ? (
+                <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
+              ) : (
+                <Info size={18} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+              )}
+              <span className="flex-1 leading-snug">{t.text}</span>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => setToasts(old => old.filter(x => x.id !== t.id))}
+                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg opacity-70 hover:bg-black/5 hover:opacity-100"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Popup Action & Confirmation Modals */}
+      {modal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={e => {
+            if (e.target === e.currentTarget) setModal(null);
+          }}
+          className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4 backdrop-blur-sm"
+        >
+          {modal.type === 'photo-zoom' ? (
+            <div className="animate-modal relative max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-3xl bg-white p-3 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between gap-3 px-2">
+                <h2 className="truncate font-display text-sm font-bold text-ink">{modal.title}</h2>
+                <button
+                  type="button"
+                  aria-label="Close photo preview"
+                  onClick={() => setModal(null)}
+                  className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-xl bg-sage/60 text-ink hover:bg-sage"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <img
+                src={modal.url}
+                alt={modal.title}
+                className="max-h-[78vh] w-full rounded-2xl bg-cream object-contain"
+              />
+            </div>
+          ) : modal.type === 'delete-report' ? (
+            <div className="animate-modal w-full max-w-md rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-2xl">
+              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-red-100 text-red-700">
+                <Trash2 size={22} aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 font-display text-xl font-bold text-ink">Delete this report?</h2>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                <strong className="text-ink">&ldquo;{modal.report.title}&rdquo;</strong> along with its photo and all
+                community comments will be permanently removed.
+              </p>
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-4 text-sm font-semibold text-ink hover:bg-sage/50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void executeDeleteReport(modal.report)}
+                  className="min-h-[44px] cursor-pointer rounded-xl bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  Delete report
+                </button>
+              </div>
+            </div>
+          ) : modal.type === 'delete-comment' ? (
+            <div className="animate-modal w-full max-w-md rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-2xl">
+              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-red-100 text-red-700">
+                <AlertTriangle size={22} aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 font-display text-xl font-bold text-ink">Delete this comment?</h2>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                This community update will be permanently removed and cannot be restored.
+              </p>
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-4 text-sm font-semibold text-ink hover:bg-sage/50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void executeDeleteComment(modal.comment)}
+                  className="min-h-[44px] cursor-pointer rounded-xl bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  Delete comment
+                </button>
+              </div>
+            </div>
+          ) : modal.type === 'sign-out' ? (
+            <div className="animate-modal w-full max-w-md rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-2xl">
+              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-sage text-forest">
+                <LogOut size={22} aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 font-display text-xl font-bold text-ink">Sign out of PawSafe?</h2>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                You can still browse all community reports while signed out, and sign back in anytime to post updates.
+              </p>
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-4 text-sm font-semibold text-ink hover:bg-sage/50"
+                >
+                  Stay signed in
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void executeSignOut()}
+                  className="min-h-[44px] cursor-pointer rounded-xl bg-forest px-4 text-sm font-semibold text-white hover:bg-forest-dark disabled:opacity-50"
+                >
+                  Sign out
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="animate-modal w-full max-w-md rounded-3xl border border-emerald-950/10 bg-white p-6 shadow-2xl">
+              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-sage text-forest">
+                <PawPrint size={24} aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 font-display text-xl font-bold text-ink">Sign in required</h2>
+              <p className="mt-2 text-sm leading-relaxed text-muted">{modal.reason}</p>
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="min-h-[44px] cursor-pointer rounded-xl border border-emerald-950/15 bg-white px-4 text-sm font-semibold text-muted hover:bg-sage/50"
+                >
+                  Keep browsing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModal(null);
+                    go('Register');
+                  }}
+                  className="min-h-[44px] cursor-pointer rounded-xl border border-forest/25 bg-sage/60 px-4 text-sm font-semibold text-forest hover:bg-sage"
+                >
+                  Create account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModal(null);
+                    go('Login');
+                  }}
+                  className="min-h-[44px] cursor-pointer rounded-xl bg-forest px-4 text-sm font-semibold text-white hover:bg-forest-dark"
+                >
+                  Sign in
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
