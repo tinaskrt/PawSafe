@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # PawSafe — setup guide
 
 A resident-only community animal reporting application. Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth/Postgres/Storage and optional Gemini-assisted descriptions. No volunteer/admin UI or pre-publication approval. All community reports require login. Photos are optional for safety and stored in a private bucket with authenticated read access.
@@ -31,3 +32,6 @@ A resident-only community animal reporting application. Next.js App Router, Type
 
 ## Scope and limitations
 The nine core features are implemented in source. Optional map, email notifications and community analytics are intentionally excluded. Pages are client-side views in a shared layout, not separate deep-linkable routes. No real-time push; notification polling is every 30 seconds. No dedicated admin interface; authorized maintainers use Supabase to moderate content. Before public launch establish an accessible support/contact channel, moderation process, abuse prevention and API rate limits, privacy policy, backups, storage cleanup, and security review. Optional report contact information is visible to signed-in community members; only share contact details you are comfortable making public. AI input is sent to Gemini; avoid personal details. Report information is community-submitted and not verified. This system does not dispatch rescue services. Do not share precise private addresses or approach unfamiliar animals. Dependency installation and live integration tests could not be completed in the generation environment; verify locally using the checklist.
+=======
+# PawSafe
+>>>>>>> 46bb14e2c7804cb4b7314345132e4054ae4cd455
